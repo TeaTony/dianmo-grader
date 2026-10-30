@@ -2,6 +2,11 @@
 
 (function () {
   const nativeFetch = window.fetch.bind(window);
+  const esc = function (value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  };
   const ready = nativeFetch('/api/auth/session', { cache: 'no-store' })
     .then(async (res) => {
       const data = await res.json().catch(() => null);
@@ -39,8 +44,8 @@
     if (!sidebar) return;
     const card = document.createElement('div');
     card.className = 'session-card';
-    card.innerHTML = '<b>' + String(session.user.displayName || session.user.username) + '</b>' +
-      '<span>' + (session.user.role === 'platform_admin' ? '平台管理员' : '教师') + '</span>' +
+    card.innerHTML = '<b>' + esc(session.user.displayName || session.user.username) + '</b>' +
+      '<span>' + esc(session.user.role === 'platform_admin' ? '平台管理员' : '教师') + '</span>' +
       '<button type="button" id="btnLogout">退出登录</button>';
     sidebar.appendChild(card);
     card.querySelector('#btnLogout').addEventListener('click', async function () {

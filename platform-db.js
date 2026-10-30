@@ -169,6 +169,7 @@ class PlatformDB {
   }
 
   verifyPassword(username, password) {
+    if (typeof password !== 'string' || password.length < 1 || password.length > 128) return null;
     const user = this.getUserByUsername(username);
     if (!user || user.deleted_at || user.status !== 'active') return null;
     const actual = Buffer.from(hashPassword(password, user.password_salt), 'hex');

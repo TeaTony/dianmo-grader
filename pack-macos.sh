@@ -132,12 +132,19 @@ mkdir -p "\$DATA"
 
 notify() { osascript -e "display notification \"\$1\" with title \"点墨\"" >/dev/null 2>&1 || true; }
 
-# 开关式：pid 里有活着的进程 → 这次双击是「停止」
-if [ -f "\$PIDFILE" ] && kill -0 "\$(cat "\$PIDFILE")" 2>/dev/null; then
-  kill "\$(cat "\$PIDFILE")" 2>/dev/null || true
-  rm -f "\$PIDFILE"
-  notify "点墨已停止"
-  exit 0
+# 开关式：只有 pid 仍属于本应用的 platform-server.js 才执行停止，
+# 避免系统重启后 PID 被其他程序复用时误杀无关进程。
+PID="\$(cat "\$PIDFILE" 2>/dev/null || true)"
+if [ -n "\$PID" ] && kill -0 "\$PID" 2>/dev/null; then
+  CMD="\$(ps -p "\$PID" -o command= 2>/dev/null || true)"
+  case "\$CMD" in
+    *platform-server.js*)
+      kill "\$PID" 2>/dev/null || true
+      rm -f "\$PIDFILE"
+      notify "点墨已停止"
+      exit 0
+      ;;
+  esac
 fi
 rm -f "\$PIDFILE"
 

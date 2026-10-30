@@ -174,8 +174,7 @@
       '<div class="platform-section"><h4>题目与材料</h4><div class="ta">' + D.esc(task.prompt || '暂无') + '</div></div>' +
       '<div class="platform-section"><h4>写作要求</h4><div class="ta">' + D.esc(task.requirement || '暂无') + '</div></div>';
     D.platformDrawer(task.title, body,
-      '<button class="btn" data-task-drawer="barcode-upload">条码批量提交</button>' +
-      '<button class="btn ghost" data-task-drawer="ai-upload">AI 批量提交</button>' +
+      '<button class="btn" data-task-drawer="ai-upload">AI 批量提交</button>' +
       '<button class="btn ghost" data-task-drawer="manual-upload">按学生上传</button>' +
       '<button class="btn ghost" data-task-drawer="camera-upload">高拍仪采集</button>' +
       '<button class="btn ghost" data-task-drawer="second">二稿提交</button>' +
@@ -461,7 +460,6 @@
               '<td><div class="platform-inline-actions">' +
                 '<button class="btn sm ghost" data-class-action="tasks" data-class-id="' + D.esc(item.id) + '">作业</button>' +
                 '<button class="btn sm ghost" data-class-action="models" data-class-id="' + D.esc(item.id) + '">范文</button>' +
-                '<button class="btn sm ghost" data-class-action="barcode" data-class-id="' + D.esc(item.id) + '">条码</button>' +
                 '<button class="btn sm ghost danger" data-class-action="delete" data-class-id="' + D.esc(item.id) + '">删除</button>' +
               '</div></td></tr>').join('') ||
               '<tr><td colspan="5">' + D.empty('没有匹配班级') + '</td></tr>') +
@@ -546,7 +544,6 @@
       P.activeClassId = target.id;
       if (actionName === 'tasks') { P.taskClassFilter = target.name; D.nav('tasks'); }
       else if (actionName === 'models') { D.nav('models'); }
-      else if (actionName === 'barcode') openBarcodeModal(target, D.studentsForClass(target.name));
       else if (actionName === 'delete') deleteClassRecord(target, Number(target.studentCount) || 0);
     }));
     root.querySelectorAll('[data-class-act]').forEach((b) => b.addEventListener('click', function () {

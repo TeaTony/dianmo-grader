@@ -59,7 +59,10 @@ function parseCookies(req) {
     if (i < 0) return;
     const key = part.slice(0, i).trim();
     const val = part.slice(i + 1).trim();
-    if (key) out[key] = decodeURIComponent(val);
+    if (key) {
+      try { out[key] = decodeURIComponent(val); }
+      catch (_) { out[key] = val; }
+    }
   });
   return out;
 }
@@ -90,6 +93,12 @@ function authFromReq(req) {
 
 function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
+    const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (contentType !== 'application/json') {
+      req.resume();
+      reject(new Error('请求必须使用 application/json'));
+      return;
+    }
     let size = 0;
     const chunks = [];
     req.on('data', (chunk) => {
@@ -104,7 +113,14 @@ function readBody(req, limit = MAX_BODY) {
     req.on('end', () => {
       const raw = Buffer.concat(chunks).toString('utf8');
       if (!raw) return resolve({});
-      try { resolve(JSON.parse(raw)); } catch (_) { reject(new Error('JSON 格式不正确')); }
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          reject(new Error('JSON 必须是对象'));
+          return;
+        }
+        resolve(parsed);
+      } catch (_) { reject(new Error('JSON 格式不正确')); }
     });
     req.on('error', reject);
   });
@@ -159,14 +175,40 @@ function dataDirFor(user) {
 
 function masterKey() {
   if (masterKeyCache) return masterKeyCache;
+  let raw;
   try {
-    masterKeyCache = Buffer.from(fs.readFileSync(MASTER_KEY_FILE, 'utf8').trim(), 'hex');
-    if (masterKeyCache.length !== 32) throw new Error('主密钥长度不正确');
-  } catch (_) {
-    masterKeyCache = crypto.randomBytes(32);
-    fs.writeFileSync(MASTER_KEY_FILE, masterKeyCache.toString('hex'), { mode: 0o600 });
-    try { fs.chmodSync(MASTER_KEY_FILE, 0o600); } catch (_) { /* ignore */ }
+    raw = fs.readFileSync(MASTER_KEY_FILE, 'utf8').trim();
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw new Error('主密钥文件无法读取，请检查文件权限');
+    let hasEncryptedSettings = false;
+    try {
+      fs.readdirSync(USERS_DIR, { withFileTypes: true }).forEach(function (entry) {
+        if (!entry.isDirectory()) return;
+        try {
+          const settings = JSON.parse(fs.readFileSync(path.join(USERS_DIR, entry.name, 'settings.json'), 'utf8'));
+          if (settings && settings.__encrypted === true) hasEncryptedSettings = true;
+        } catch (_) { /* 没有设置文件或不是密文 */ }
+      });
+    } catch (_) { /* USERS_DIR 会在启动时创建 */ }
+    if (hasEncryptedSettings) {
+      throw new Error('主密钥缺失，但存在加密教师设置。请从平台备份恢复 .master.key，拒绝自动覆盖');
+    }
+    const key = crypto.randomBytes(32);
+    try {
+      fs.writeFileSync(MASTER_KEY_FILE, key.toString('hex'), { mode: 0o600, flag: 'wx' });
+      try { fs.chmodSync(MASTER_KEY_FILE, 0o600); } catch (_) { /* ignore */ }
+      masterKeyCache = key;
+      return key;
+    } catch (writeErr) {
+      if (writeErr.code === 'EEXIST') return masterKey();
+      throw new Error('无法创建主密钥文件');
+    }
   }
+  if (!/^[0-9a-f]{64}$/i.test(raw)) {
+    throw new Error('主密钥文件损坏，拒绝覆盖。请从平台备份恢复 .master.key');
+  }
+  try { fs.chmodSync(MASTER_KEY_FILE, 0o600); } catch (_) { /* Windows */ }
+  masterKeyCache = Buffer.from(raw, 'hex');
   return masterKeyCache;
 }
 
@@ -209,13 +251,13 @@ function publicUser(user) {
   return {
     id: user.id,
     username: user.username,
-    displayName: user.display_name,
+    displayName: user.display_name || user.displayName || user.username,
     role: user.role,
     status: user.status,
-    createdAt: user.created_at,
-    updatedAt: user.updated_at,
-    lastLoginAt: user.last_login_at,
-    deletedAt: user.deleted_at
+    createdAt: user.created_at || user.createdAt || null,
+    updatedAt: user.updated_at || user.updatedAt || null,
+    lastLoginAt: user.last_login_at || user.lastLoginAt || null,
+    deletedAt: user.deleted_at || user.deletedAt || null
   };
 }
 
@@ -438,7 +480,7 @@ async function handleAuthApi(req, res, pathname) {
   }
   if (pathname === '/api/auth/bootstrap' && req.method === 'POST') {
     if (store.hasAdmin()) return sendJson(res, 409, { ok: false, error: '平台已初始化' });
-    const body = await readBody(req);
+    const body = await readBody(req, 16 * 1024);
     const result = await withAudit(null, 'platform.bootstrap', null, async () => {
       const admin = store.createUser({
         username: body.adminUsername,
@@ -453,6 +495,7 @@ async function handleAuthApi(req, res, pathname) {
         role: ROLE_TEACHER
       });
       const legacy = await copyLegacyData(dataDirFor(teacher));
+      await migrateSettingsEncryption(teacher);
       return { admin, teacher, migrated: legacy };
     });
     const session = store.createSession(result.admin.id);
@@ -467,10 +510,12 @@ async function handleAuthApi(req, res, pathname) {
     });
   }
   if (pathname === '/api/auth/login' && req.method === 'POST') {
-    const body = await readBody(req);
-    const key = loginKey(req, body.username);
+    const body = await readBody(req, 16 * 1024);
+    const username = String(body.username || '').trim().slice(0, 64);
+    const password = typeof body.password === 'string' ? body.password : '';
+    const key = loginKey(req, username);
     if (loginBlocked(key)) return sendJson(res, 429, { ok: false, error: '登录失败次数过多，请 15 分钟后再试' });
-    const user = store.verifyPassword(body.username, body.password);
+    const user = store.verifyPassword(username, password);
     if (!user) {
       loginFailed(key);
       await withAudit(null, 'auth.login_failed', null, async () => null, {
@@ -676,6 +721,7 @@ async function handleAdminApi(req, res, pathname, url, auth) {
       await fsp.mkdir(dir, { recursive: true });
       try { await fsp.chmod(dir, 0o700); } catch (_) { /* Windows */ }
       store.backupTo(path.join(dir, 'platform.db'));
+      masterKey();
       await fsp.copyFile(MASTER_KEY_FILE, path.join(dir, '.master.key'));
       try { await fsp.chmod(path.join(dir, '.master.key'), 0o600); } catch (_) { /* Windows */ }
       await fsp.cp(USERS_DIR, path.join(dir, 'users'), { recursive: true, force: false, errorOnExist: false });

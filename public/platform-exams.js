@@ -159,7 +159,6 @@
       '</div>' +
       '<div class="platform-section"><h4>学生名单</h4><div id="examRosterTable"></div></div>',
       '<button class="btn" data-exam-act="import">导入学生</button>' +
-      '<button class="btn ghost" data-exam-act="barcode">条码匹配</button>' +
       '<button class="btn ghost" data-exam-act="grade">自动批阅</button>' +
       '<button class="btn ghost" data-exam-act="export">导出成绩</button>' +
       '<button class="btn ghost" data-exam-act="open-batch">打开批改</button>');
@@ -192,7 +191,6 @@
       if (!b) return;
       const act = b.getAttribute('data-exam-act');
       if (act === 'import') openExamImport(exam);
-      else if (act === 'barcode') openExamBarcode(exam);
       else if (act === 'grade') startExamGrading(exam);
       else if (act === 'export') exportExam(exam);
       else if (act === 'open-batch') {
@@ -366,7 +364,12 @@
   function exportExam(exam) {
     const rows = [['考号', '姓名', '状态']];
     (exam.students || []).forEach((s) => rows.push([s.seatNo || '', s.name || '', s.matched ? '已匹配' : '待匹配']));
-    const csv = '\uFEFF' + rows.map((r) => r.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+    const csvCell = function (value) {
+      let text = String(value == null ? '' : value);
+      if (/^\s*[=+\-@]/.test(text)) text = "'" + text;
+      return '"' + text.replace(/"/g, '""').replace(/\r?\n/g, ' ') + '"';
+    };
+    const csv = '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);

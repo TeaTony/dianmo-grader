@@ -308,7 +308,11 @@ $('btnLogout').addEventListener('click', async () => {
 });
 $('btnBackup').addEventListener('click', async () => {
   try {
-    const data = await api('/api/admin/backup', { method: 'POST' });
+    const data = await api('/api/admin/backup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
     showNotice('备份已创建');
     alert('备份位置：\n' + data.path);
   } catch (err) { alert(err.message); }

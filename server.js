@@ -2590,12 +2590,22 @@ const MIME = {
 
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.writeHead(code, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'
+  });
   res.end(body);
 }
 
 function readBody(req, limit = 30 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
+    const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (contentType !== 'application/json') {
+      req.resume();
+      reject(new Error('请求必须使用 application/json'));
+      return;
+    }
     let size = 0;
     const chunks = [];
     req.on('data', (c) => {
@@ -2604,8 +2614,14 @@ function readBody(req, limit = 30 * 1024 * 1024) {
       chunks.push(c);
     });
     req.on('end', () => {
-      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); }
-      catch (e) { reject(new Error('请求体不是合法 JSON')); }
+      try {
+        const parsed = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          reject(new Error('请求体必须是 JSON 对象'));
+          return;
+        }
+        resolve(parsed);
+      } catch (e) { reject(new Error('请求体不是合法 JSON')); }
     });
     req.on('error', reject);
   });
@@ -2651,7 +2667,8 @@ async function serveUpload(req, res, pathname) {
     const data = await fsp.readFile(full);
     res.writeHead(200, {
       'Content-Type': MIME[path.extname(full).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': 'private, max-age=86400'
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff'
     });
     res.end(data);
   } catch (e) {
@@ -4793,6 +4810,9 @@ function openBrowser(url) {
 }
 
 const server = http.createServer(async (req, res) => {
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   // 只认指向本机服务的 Host 头，挡掉 DNS rebinding：外部网页把自己的域名解析到
   // 127.0.0.1 后冒充同源来读本地学生数据。正常访问（127.0.0.1 / localhost + 端口）不受影响。
   const host = String(req.headers.host || '').toLowerCase();
