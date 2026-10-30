@@ -4,7 +4,7 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 set "APP_DIR=%~dp0"
 set "NODE_EXE=%APP_DIR%runtime\node\node.exe"
-set "SERVER_JS=%APP_DIR%server.js"
+set "SERVER_JS=%APP_DIR%platform-server.js"
 set "LOG=%APP_DIR%startup-log.txt"
 
 > "%LOG%" echo Dianmo startup log
@@ -31,8 +31,8 @@ if not exist "%NODE_EXE%" (
 )
 
 if not exist "%SERVER_JS%" (
-  echo ERROR: Missing server.js
-  >> "%LOG%" echo ERROR: Missing server.js
+  echo ERROR: Missing platform-server.js
+  >> "%LOG%" echo ERROR: Missing platform-server.js
   goto failed
 )
 

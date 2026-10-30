@@ -714,7 +714,13 @@ label.lb{font-size:12.5px;margin-bottom:6px}
   grid-template-columns:320px minmax(0,1fr);
   gap:16px;
   align-items:start;
+  min-width:0;
+  max-width:100%;
 }
+#view-archive.on>.card{min-width:0;width:100%;max-width:100%}
+#view-archive.on>.card:not(#stuDetail){overflow:hidden}
+#view-archive.on .card-h{min-width:0;flex-wrap:wrap}
+#view-archive.on .tbl-wrap{width:100%;min-width:0;max-width:100%}
 #view-archive>.card:first-of-type{
   grid-column:1;
   grid-row:1 / span 2;

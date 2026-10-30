@@ -6,8 +6,10 @@ Dianmo Essay Grader - Windows x64
 2. Double-click START-WINDOWS.bat.
    Keep the black window open while using Dianmo.
 
-3. The browser should open:
+3. The browser should open the login page:
    http://127.0.0.1:8787
+
+4. On first launch, create the platform administrator and first teacher account.
 
 If startup fails, send startup-log.txt together with a screenshot
 of the black window.

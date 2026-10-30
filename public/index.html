@@ -7,6 +7,7 @@
 <!-- 内联空图标：不引外部资源，同时挡掉浏览器对 /favicon.ico 的自动请求 -->
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/platform.css">
 <style>
   /* 班级 chip 的删除 ✕ 与「添加班级」chip（学生档案页） */
   .chip .clx { display: none; margin-left: 6px; color: #94a3b8; cursor: pointer; font-style: normal; font-size: 12px; padding: 1px 5px; border-radius: 6px; }
@@ -26,17 +27,47 @@
       </span>
     </div>
     <nav class="topnav" aria-label="主导航">
-      <button data-v="workbench" data-title="批改工作台" class="on" aria-current="page">
-        <span class="nav-ico">01</span><span>批改工作台</span>
+      <button data-v="home" data-title="首页" class="on" aria-current="page">
+        <span class="nav-ico">01</span><span>首页</span>
+      </button>
+      <button data-v="tasks" data-title="作业">
+        <span class="nav-ico">02</span><span>作业</span>
+      </button>
+      <button data-v="classes" data-title="班级">
+        <span class="nav-ico">03</span><span>班级</span>
+      </button>
+      <button data-v="questionbank" data-title="题库">
+        <span class="nav-ico">04</span><span>题库</span>
+      </button>
+      <button data-v="models" data-title="范文">
+        <span class="nav-ico">05</span><span>范文</span>
+      </button>
+      <button data-v="growth" data-title="成长报告">
+        <span class="nav-ico">06</span><span>成长报告</span>
+      </button>
+      <button data-v="organizations" data-title="组织">
+        <span class="nav-ico">07</span><span>组织</span>
+      </button>
+      <button data-v="exams" data-title="考试批改">
+        <span class="nav-ico">08</span><span>考试批改</span>
+      </button>
+      <button data-v="writingideas" data-title="写作思路">
+        <span class="nav-ico">09</span><span>写作思路</span>
+      </button>
+      <button data-v="workbench" data-title="批改记录">
+        <span class="nav-ico">10</span><span>批改记录</span>
       </button>
       <button data-v="records" data-title="记录与统计">
-        <span class="nav-ico">02</span><span>记录与统计</span>
+        <span class="nav-ico">11</span><span>记录与统计</span>
       </button>
       <button data-v="archive" data-title="学生档案">
-        <span class="nav-ico">03</span><span>学生档案</span>
+        <span class="nav-ico">12</span><span>学生档案</span>
       </button>
-      <button data-v="settings" data-title="设置">
-        <span class="nav-ico">04</span><span>设置</span>
+      <button data-v="settings" data-title="批改设置">
+        <span class="nav-ico">13</span><span>批改设置</span>
+      </button>
+      <button data-v="help" data-title="使用帮助">
+        <span class="nav-ico">14</span><span>使用帮助</span>
       </button>
     </nav>
   </aside>
@@ -51,7 +82,7 @@
             <span></span><span></span><span></span>
           </button>
           <div class="topbar-context">
-            <strong id="pageTitle">批改工作台</strong>
+            <strong id="pageTitle">首页</strong>
           </div>
         </div>
         <div class="status">
@@ -62,8 +93,20 @@
 
     <main class="wrap">
 
+  <section class="view on" id="view-home"></section>
+  <section class="view" id="view-tasks"></section>
+  <section class="view" id="view-classes"></section>
+  <section class="view" id="view-questionbank"></section>
+  <section class="view" id="view-models"></section>
+  <section class="view" id="view-growth"></section>
+  <section class="view" id="view-organizations"></section>
+  <section class="view" id="view-exams"></section>
+  <section class="view" id="view-writingideas"></section>
+  <section class="view" id="view-newspaper"></section>
+  <section class="view" id="view-help"></section>
+
   <!-- ==================== 批改工作台 ==================== -->
-  <section class="view on" id="view-workbench">
+  <section class="view" id="view-workbench">
     <div class="workbench-grid">
       <div class="workbench-setup">
 
@@ -178,7 +221,7 @@
     </div>
     <div class="records-main">
     <div class="card" id="statCard" style="display:none">
-      <div class="card-h"><span class="dot"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4.5 16V9M10 16V4.5M15.5 16v-5"/></svg></span>本次统计<span class="sub" id="statSub"></span></div>
+      <div class="card-h"><span class="dot"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4.5 16V9M10 16V4.5M15.5 16v-5"/></svg></span>班级统计<span class="sub" id="statSub"></span></div>
       <div class="stats" id="stats"></div>
       <div class="dist" id="dist"></div>
       <div id="analysis"></div>
@@ -302,6 +345,8 @@
       </div>
     </div>
 
+    <div class="card" id="settings-workflow"></div>
+
     <div class="card" id="settings-prompt">
       <div class="card-h"><span class="dot o"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.6 4.4l3 3L8.2 14.8H5.2v-3z"/><path d="M11.2 5.8l3 3"/></svg></span>阅卷提示词</div>
       <textarea id="promptBox" style="min-height:300px;font-size:13px;font-family:var(--mono);line-height:1.75"></textarea>
@@ -367,6 +412,18 @@
   <footer class="editor-drawer__foot" id="reviewDrawerFoot"></footer>
 </aside>
 
+<script src="/auth-client.js"></script>
 <script src="/app.js"></script>
+<script src="/vendor/jsbarcode.min.js"></script>
+<script src="/vendor/zxing.min.js"></script>
+<script src="/platform-barcode.js"></script>
+<script src="/platform.js"></script>
+<script src="/platform-tasks.js"></script>
+<script src="/platform-upload.js"></script>
+<script src="/platform-library.js"></script>
+<script src="/platform-reports.js"></script>
+<script src="/platform-exams.js"></script>
+<script src="/platform-newspaper.js"></script>
+<script src="/platform-settings.js"></script>
 </body>
 </html>

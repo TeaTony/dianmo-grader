@@ -9,24 +9,26 @@
 # 特性：
 #   · 随包 Node 通用运行时（Intel / Apple 芯片都能跑），用户无需安装 Node
 #   · 数据不进包：存 ~/Documents/点墨数据，升级替换 App 不动数据
-#     （server.js 读取 DIANMO_DATA_DIR 环境变量，命令行直接跑 node server.js
-#      时行为不变，数据仍在程序旁的 data/ 目录）
+#     （platform-server.js 读取 DIANMO_DATA_DIR 环境变量；直接运行
+#      时数据仍在程序旁的 data/ 目录）
 #   · ad-hoc 签名（本机构建本机运行没问题；分发给他人的机器上首次打开
 #     需要「右键 → 打开」绕过 Gatekeeper 的未认证提示）
 #
-# 用法：./pack-macos.sh [版本号]     （缺省 1.4.2）
+# 用法：./pack-macos.sh [版本号]     （缺省 2.0.0）
 # ---------------------------------------------------------------------------
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="${1:-1.4.2}"
+VERSION="${1:-2.0.0}"
 APP_NAME="点墨"
 DATA_DIR_NAME="点墨数据"
 NODE_BIN="$(command -v node)"
 [ -n "$NODE_BIN" ] || { echo "✗ 找不到 node，请先安装 Node（brew install node）"; exit 1; }
 
-OUT_APP="$HOME/Desktop/${APP_NAME}.app"
-OUT_ZIP="$HOME/Desktop/${APP_NAME}_v${VERSION}_macOS_$(date +%Y%m%d).zip"
+OUTPUT_DIR="${DIANMO_PACK_OUTPUT:-$HOME/Desktop}"
+mkdir -p "$OUTPUT_DIR"
+OUT_APP="$OUTPUT_DIR/${APP_NAME}.app"
+OUT_ZIP="$OUTPUT_DIR/${APP_NAME}_v${VERSION}_macOS_$(date +%Y%m%d).zip"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
@@ -34,7 +36,7 @@ CONTENT="$STAGE/app/Contents"
 mkdir -p "$CONTENT/MacOS" "$CONTENT/Resources/app"
 
 echo "① 拷贝程序本体（不含 data/，数据不进包）"
-cp server.js "$CONTENT/Resources/app/"
+cp server.js platform-server.js platform-db.js workspace-defaults.js "$CONTENT/Resources/app/"
 cp -R public "$CONTENT/Resources/app/public"
 rm -rf "$CONTENT/Resources/app/public/.DS_Store"
 for f in README.md CHANGELOG.md LICENSE; do
@@ -123,7 +125,7 @@ cat > "$CONTENT/MacOS/${APP_NAME}" <<LAUNCHER
 BUNDLE="\$(cd "\$(dirname "\$0")/.." && pwd)"
 NODE="\$BUNDLE/MacOS/node"
 APPDIR="\$BUNDLE/Resources/app"
-DATA="\$HOME/Documents/${DATA_DIR_NAME}"
+DATA="\${DIANMO_DATA_DIR:-\$HOME/Documents/${DATA_DIR_NAME}}"
 PIDFILE="\$DATA/服务.pid"
 LOG="\$DATA/点墨日志.log"
 mkdir -p "\$DATA"
@@ -140,7 +142,7 @@ fi
 rm -f "\$PIDFILE"
 
 cd "\$APPDIR"
-DIANMO_DATA_DIR="\$DATA" nohup "\$NODE" server.js >> "\$LOG" 2>&1 &
+DIANMO_DATA_DIR="\$DATA" nohup "\$NODE" platform-server.js >> "\$LOG" 2>&1 &
 echo \$! > "\$PIDFILE"
 notify "点墨已启动，浏览器马上打开"
 LAUNCHER

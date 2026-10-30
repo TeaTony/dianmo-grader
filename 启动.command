@@ -150,7 +150,7 @@ say "正在启动……浏览器会自动打开"
 say "用完在本窗口按 Ctrl + C 关闭服务"
 echo ""
 
-"$NODE_BIN" server.js
+"$NODE_BIN" platform-server.js
 
 echo ""
 read -r -p "  服务已停止，按回车键关闭窗口…"

@@ -80,6 +80,6 @@ if not defined NODE_EXE (
 echo   正在启动……浏览器会自动打开
 echo   用完在本窗口按 Ctrl + C 关闭服务
 echo.
-"%NODE_EXE%" server.js
+"%NODE_EXE%" platform-server.js
 echo.
 pause

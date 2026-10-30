@@ -11,7 +11,13 @@ const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const { exec, spawn } = require('child_process');
+const {
+  createDefaultWorkspace,
+  normalizeWorkspace,
+  uid: workspaceUid
+} = require('./workspace-defaults');
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -23,6 +29,7 @@ const DB_FILE = path.join(DATA_DIR, 'db.json');
 const STUDENTS_FILE = path.join(DATA_DIR, 'students.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const PROMPT_FILE = path.join(DATA_DIR, 'prompt.txt');
+const WORKSPACE_FILE = path.join(DATA_DIR, 'workspace.json');
 /* 默认提示词不内置在程序里，从作文评分 skill 文件加载（见 loadDefaultPrompt）。
    候选路径依次尝试：环境变量指定 → data 下随包 skill → 用户级 codex skill。 */
 const RUBRIC_PROMPT_CANDIDATES = [
@@ -36,6 +43,8 @@ const KEEP_BACKUPS = 10;
 
 let PORT = Number(process.env.PORT || 8787);
 const HOST = '127.0.0.1';
+const WORKER_TOKEN = String(process.env.DIANMO_WORKER_TOKEN || '');
+const SETTINGS_SECRET = String(process.env.DIANMO_SETTINGS_KEY || '');
 
 /* 本次运行中发生过的数据自愈（供前端提示教师，不写入任何数据文件） */
 const recoveryLog = [];
@@ -340,7 +349,7 @@ let writeQueue = Promise.resolve();
 async function writeAtomic(file, text) {
   const tmp = file + '.tmp';
   try {
-    const fh = await fsp.open(tmp, 'w');
+    const fh = await fsp.open(tmp, 'w', 0o600);
     try {
       await fh.writeFile(text, 'utf8');
       try { await fh.sync(); } catch (_) { /* 个别文件系统不支持，不影响原子性 */ }
@@ -348,6 +357,7 @@ async function writeAtomic(file, text) {
       await fh.close();
     }
     await fsp.rename(tmp, file);
+    try { await fsp.chmod(file, 0o600); } catch (_) { /* Windows / 文件系统不支持 */ }
   } catch (e) {
     try { await fsp.unlink(tmp); } catch (_) { /* 临时文件可能还没建起来 */ }
     throw e;
@@ -487,6 +497,70 @@ async function loadStudents() {
   return s;
 }
 
+async function loadWorkspace() {
+  const raw = await loadHealed(WORKSPACE_FILE, 'workspace', createDefaultWorkspace());
+  return normalizeWorkspace(raw);
+}
+
+function settingsCipherKey() {
+  if (!SETTINGS_SECRET) return null;
+  const key = /^[0-9a-f]{64}$/i.test(SETTINGS_SECRET)
+    ? Buffer.from(SETTINGS_SECRET, 'hex')
+    : crypto.createHash('sha256').update(SETTINGS_SECRET).digest();
+  return key.length === 32 ? key : null;
+}
+
+async function loadSettings() {
+  let value = await readJson(SETTINGS_FILE, {});
+  if (value && value.__encrypted === true) {
+    const key = settingsCipherKey();
+    if (!key) throw new Error('教师设置已加密，但启动器未提供解密密钥');
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(value.iv, 'base64'));
+      decipher.setAuthTag(Buffer.from(value.tag, 'base64'));
+      const plain = Buffer.concat([
+        decipher.update(Buffer.from(value.data, 'base64')),
+        decipher.final()
+      ]).toString('utf8');
+      value = JSON.parse(plain);
+    } catch (_) {
+      throw new Error('教师设置解密失败');
+    }
+  }
+  return Object.assign({}, DEFAULT_SETTINGS, value || {});
+}
+
+async function writeSettings(value) {
+  const key = settingsCipherKey();
+  if (!key) {
+    await writeJson(SETTINGS_FILE, value);
+    return;
+  }
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const data = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
+  await writeJson(SETTINGS_FILE, {
+    __encrypted: true,
+    version: 1,
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    data: data.toString('base64')
+  });
+}
+
+function workspaceClassByName(workspace, className) {
+  const key = normKey(className);
+  return (workspace.classes || []).find((c) => normKey(c.name) === key) || null;
+}
+
+function workspaceTaskStatus(task, db) {
+  const batch = findBatch(db, task.batchId);
+  if (!batch) return task.status || 'draft';
+  if (!batch.essays.length) return 'ongoing';
+  if (batch.essays.every((e) => e.reviewed)) return 'completed';
+  return 'ongoing';
+}
+
 /* 归一化：全角转半角、去掉括号与空格、统一大小写。
    让「九(8)班」和「九8班」、「Li Si」和「lisi 」能认出是同一个人 */
 function normKey(s) {
@@ -624,6 +698,7 @@ async function init() {
     const s = Object.assign({}, DEFAULT_SETTINGS, { prompt: DEFAULT_PROMPT });
     await fsp.writeFile(SETTINGS_FILE, JSON.stringify(s, null, 2), 'utf8');
   }
+  if (SETTINGS_SECRET) await writeSettings(await loadSettings());
   if (!fs.existsSync(PROMPT_FILE)) {
     await fsp.writeFile(PROMPT_FILE, DEFAULT_PROMPT, 'utf8');
   } else {
@@ -636,14 +711,17 @@ async function init() {
     }
   }
   if (!fs.existsSync(STUDENTS_FILE)) await fsp.writeFile(STUDENTS_FILE, JSON.stringify({ students: [] }, null, 2), 'utf8');
+  if (!fs.existsSync(WORKSPACE_FILE)) await writeJson(WORKSPACE_FILE, createDefaultWorkspace());
 
   // 数据体检：损坏就从最近快照自动恢复（没有快照会在这里明确报错，不会当成空数据往下跑）。
   // 体检通过后再留一份当天快照，作为下一次损坏的恢复点。
   await loadDb();
   await loadStudents();
+  await loadWorkspace();
   await safeSnapshot(ROSTERS_FILE, 'rosters', { daily: true });
   await safeSnapshot(DB_FILE, 'db', { daily: true });
   await safeSnapshot(STUDENTS_FILE, 'students', { daily: true });
+  await safeSnapshot(WORKSPACE_FILE, 'workspace', { daily: true });
 
   // 上次运行中途断电 / 强退时，可能有作文永远停在「批改中」——前端会一直转圈，
   // 「重批未成功的作文」也不收这种状态。启动时统一复位成失败，让老师能一键重批。
@@ -1992,6 +2070,44 @@ function buildDocx(bodyXml) {
   ]);
 }
 
+function buildRosterXlsx(className) {
+  const sheetName = '学生名单';
+  const cell = function (ref, text) {
+    return '<c r="' + ref + '" t="inlineStr"><is><t xml:space="preserve">' + xmlEsc(text) + '</t></is></c>';
+  };
+  const contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+    '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+    '</Types>';
+  const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+    '</Relationships>';
+  const workbook = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<sheets><sheet name="' + xmlEsc(sheetName) + '" sheetId="1" r:id="rId1"/></sheets></workbook>';
+  const workbookRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+    '</Relationships>';
+  const sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<cols><col min="1" max="1" width="18" customWidth="1"/><col min="2" max="2" width="24" customWidth="1"/></cols>' +
+    '<sheetData><row r="1">' + cell('A1', '学号') + cell('B1', '姓名') + '</row></sheetData>' +
+    '</worksheet>';
+  return zipSync([
+    { name: '[Content_Types].xml', data: contentTypes },
+    { name: '_rels/.rels', data: rels },
+    { name: 'xl/workbook.xml', data: workbook },
+    { name: 'xl/_rels/workbook.xml.rels', data: workbookRels },
+    { name: 'xl/worksheets/sheet1.xml', data: sheet }
+  ]);
+}
+
 /* ---------------- 花名册文件读取：xlsx / csv（零依赖，读端与 zipSync 对应） ---------------- */
 
 /* 从 zip 里按条目名取出解压后的内容（xlsx 的容器就是 zip）。
@@ -2576,10 +2692,592 @@ function batchDisplayClass(b) {
   return best;
 }
 
+function workspaceClassPayload(workspace, className) {
+  return workspaceClassByName(workspace, className) || {
+    id: 'derived_' + Buffer.from(normKey(className)).toString('hex').slice(0, 20),
+    name: String(className || ''),
+    grade: '',
+    classNo: '',
+    createdAt: '',
+    derived: true
+  };
+}
+
+function buildWorkspaceResponse(workspace, db, students) {
+  const classMap = new Map();
+  (workspace.classes || []).forEach(function (c) {
+    classMap.set(normKey(c.name), Object.assign({}, c, { derived: false }));
+  });
+  (students.students || []).forEach(function (s) {
+    const name = String(s.className || '').trim();
+    if (!name) return;
+    const key = normKey(name);
+    if (!classMap.has(key)) {
+      classMap.set(key, {
+        id: 'derived_' + Buffer.from(key).toString('hex').slice(0, 20),
+        name: name,
+        grade: '',
+        classNo: '',
+        createdAt: '',
+        derived: true
+      });
+    }
+  });
+  const classes = Array.from(classMap.values()).map(function (c) {
+    const members = (students.students || []).filter(function (s) { return normKey(s.className) === normKey(c.name); });
+    return Object.assign({}, c, { studentCount: members.length });
+  });
+  const tasks = (workspace.tasks || []).map(function (task) {
+    const batch = findBatch(db, task.batchId);
+    const essays = batch ? batch.essays || [] : [];
+    return Object.assign({}, task, {
+      status: workspaceTaskStatus(task, db),
+      submissionCount: essays.length,
+      doneCount: essays.filter(function (e) { return e.status === 'done'; }).length,
+      reviewedCount: essays.filter(function (e) { return e.reviewed; }).length
+    });
+  });
+  return Object.assign({}, workspace, { classes: classes, tasks: tasks });
+}
+
+function parseExamStudents(text) {
+  const parsed = parseRosterText(text);
+  return parsed.map(function (s) {
+    return { seatNo: s.seatNo || '', name: s.name || '', matched: false };
+  });
+}
+
+function buildLocalIdea(input) {
+  const grade = String(input.grade || '').trim();
+  const title = String(input.title || '').trim();
+  const requirement = String(input.requirement || '').trim();
+  const topic = title || requirement || '未命名作文';
+  return {
+    understanding: '围绕“' + topic + '”先明确写作对象、事件和想表达的中心，正文用具体细节支撑观点。',
+    structure: [
+      '开头：用场景、问题或一句有画面感的话点出主题。',
+      '主体：选择 2–3 个具体经历，按时间或因果顺序展开。',
+      '结尾：回扣标题，写出认识、变化或下一步行动。'
+    ],
+    materials: [
+      '一个真实可感的生活场景',
+      '一处人物动作、语言或心理细节',
+      '一个前后对比或转折'
+    ],
+    sentences: [
+      'What impressed me most was not the result, but the moment I chose to act.',
+      'It was then that I realized how much a small change could mean.'
+    ],
+    outline: [
+      'Paragraph 1: introduce the setting and the problem',
+      'Paragraph 2: describe what happened with concrete details',
+      'Paragraph 3: explain the change and the lesson learned'
+    ],
+    grade: grade,
+    title: title,
+    requirement: requirement,
+    createdAt: new Date().toISOString()
+  };
+}
+
+function buildGrowthReport(workspace, db, input) {
+  const reportType = ['class', 'task', 'student'].includes(String(input.reportType || ''))
+    ? String(input.reportType)
+    : 'class';
+  const classId = String(input.classId || '');
+  const cls = (workspace.classes || []).find(function (c) { return c.id === classId; });
+  let className = cls ? cls.name : String(input.className || '');
+  if (!className) throw new Error('请先选择班级');
+  let batches;
+  let targetId = classId;
+  let targetName = className;
+  let reportTitle = className;
+  if (reportType === 'task') {
+    const batch = findBatch(db, input.batchId);
+    if (!batch) throw new Error('请选择有批改数据的作业');
+    batches = [batch];
+    className = batchDisplayClass(batch) || className;
+    targetId = String(input.batchId || batch.id);
+    targetName = batch.title || String(input.title || '作业报告');
+    reportTitle = targetName;
+  } else if (reportType === 'student') {
+    if (!input.studentId) throw new Error('请选择学生');
+    batches = (db.batches || []).filter(function (b) {
+      return normKey(batchDisplayClass(b)) === normKey(className);
+    });
+    targetId = String(input.studentId);
+    targetName = String(input.studentName || '').trim();
+    if (!targetName) throw new Error('学生姓名为空');
+    reportTitle = className + ' · ' + targetName;
+  } else {
+    batches = (db.batches || []).filter(function (b) {
+      return normKey(batchDisplayClass(b)) === normKey(className);
+    });
+  }
+  const reportEssays = function (batch) {
+    if (reportType !== 'student') return batch.essays || [];
+    return (batch.essays || []).filter(function (essay) {
+      const identity = essay.identity || {};
+      return essay.studentId === targetId ||
+        (String(identity.name || '').trim() === targetName &&
+          normKey(identity.className || batchDisplayClass(batch)) === normKey(className));
+    });
+  };
+  const scored = [];
+  batches.forEach(function (b) {
+    reportEssays(b).forEach(function (e) {
+      const r = eff(e);
+      if (r && r.score !== undefined && !isEmptyResult(r)) scored.push({ batch: b, essay: e, result: r });
+    });
+  });
+  const avg = scored.length
+    ? Math.round(scored.reduce(function (n, x) { return n + Number(x.result.score || 0); }, 0) / scored.length * 10) / 10
+    : null;
+  const dimensions = {};
+  DIM_KEYS.forEach(function (key) {
+    const values = scored.map(function (x) { return Number((x.result.dimensions || {})[key]); })
+      .filter(function (n) { return isFinite(n); });
+    dimensions[key] = values.length
+      ? Math.round(values.reduce(function (a, n) { return a + n; }, 0) / values.length * 10) / 10
+      : null;
+  });
+  const trend = batches.slice().reverse().map(function (b) {
+    const rows = reportEssays(b).map(eff).filter(function (r) { return r && r.score !== undefined && !isEmptyResult(r); });
+    return {
+      batchId: b.id,
+      title: b.title,
+      date: b.createdAt,
+      average: rows.length
+        ? Math.round(rows.reduce(function (n, r) { return n + Number(r.score || 0); }, 0) / rows.length * 10) / 10
+        : null,
+      count: rows.length
+    };
+  });
+  const weakest = Object.keys(dimensions).filter(function (k) { return dimensions[k] !== null; })
+    .sort(function (a, b) { return dimensions[a] - dimensions[b]; }).slice(0, 2);
+  const names = { content: '内容', language: '语言', structure: '结构', handwriting: '书写' };
+  const suggestions = weakest.length
+    ? weakest.map(function (k) { return '优先训练' + names[k] + '维度，选择 2 个典型样本做片段讲评。'; })
+    : ['积累更多批改数据后生成针对性教学建议。'];
+  const report = {
+    id: workspaceUid('gr_'),
+    reportType: reportType,
+    targetId: targetId,
+    targetName: targetName,
+    title: reportTitle,
+    classId: cls ? cls.id : classId,
+    className: className,
+    semester: String(input.semester || ''),
+    average: avg,
+    essayCount: scored.length,
+    dimensions: dimensions,
+    trend: trend,
+    suggestions: suggestions,
+    createdAt: new Date().toISOString()
+  };
+  workspace.growthReports.unshift(report);
+  return report;
+}
+
+async function runWorkspaceAction(body) {
+  const action = String(body.action || '');
+  return await withData(async function () {
+    const workspace = await loadWorkspace();
+    const db = await loadDb();
+    const now = new Date().toISOString();
+    let result = {};
+    let writeDb = false;
+    let writeStudents = false;
+    let studentsStore = null;
+
+    if (action === 'class.create') {
+      const name = String(body.name || '').trim();
+      if (!name) throw new Error('班级名称不能为空');
+      if (workspaceClassByName(workspace, name)) throw new Error('班级已存在');
+      const cls = {
+        id: workspaceUid('c_'),
+        name: name,
+        grade: String(body.grade || '').trim(),
+        classNo: String(body.classNo || '').trim(),
+        createdAt: now,
+        updatedAt: now
+      };
+      workspace.classes.push(cls);
+      result.class = cls;
+    } else if (action === 'class.update') {
+      let cls = workspace.classes.find(function (c) { return c.id === body.id; });
+      const oldName = String(body.originalName || (cls && cls.name) || '').trim();
+      if (!cls && !oldName) throw new Error('班级不存在');
+      const newName = body.name === undefined
+        ? String((cls && cls.name) || oldName).trim()
+        : String(body.name || '').trim();
+      if (!newName) throw new Error('班级名称不能为空');
+      const duplicate = workspaceClassByName(workspace, newName);
+      if (duplicate && (!cls || duplicate.id !== cls.id)) throw new Error('班级已存在');
+      if (!cls) {
+        cls = {
+          id: workspaceUid('c_'),
+          name: oldName || newName,
+          grade: '',
+          classNo: '',
+          createdAt: now,
+          updatedAt: now
+        };
+        workspace.classes.push(cls);
+      }
+      cls.name = newName;
+      cls.grade = body.grade === undefined ? cls.grade : String(body.grade || '').trim();
+      cls.classNo = body.classNo === undefined ? cls.classNo : String(body.classNo || '').trim();
+      cls.updatedAt = now;
+      if (normKey(oldName) !== normKey(newName)) {
+        studentsStore = await loadStudents();
+        studentsStore.students.forEach(function (s) {
+          if (normKey(s.className) === normKey(oldName)) s.className = newName;
+        });
+        workspace.tasks.forEach(function (t) {
+          if (normKey(t.className) === normKey(oldName)) {
+            t.className = newName;
+            t.classId = cls.id;
+          }
+        });
+        workspace.exams.forEach(function (e) {
+          if (normKey(e.className) === normKey(oldName)) {
+            e.className = newName;
+            e.classId = cls.id;
+          }
+        });
+        workspace.newspapers.forEach(function (n) {
+          if (normKey(n.className) === normKey(oldName)) {
+            n.className = newName;
+            n.classId = cls.id;
+          }
+        });
+        writeStudents = true;
+        db.batches.forEach(function (b) {
+          if (normKey(b.className) === normKey(oldName)) b.className = newName;
+          b.essays.forEach(function (e) {
+            if (normKey((e.identity || {}).className) === normKey(oldName)) e.identity.className = newName;
+          });
+        });
+        writeDb = true;
+      } else {
+        workspace.tasks.forEach(function (t) {
+          if (normKey(t.className) === normKey(newName)) t.classId = cls.id;
+        });
+        workspace.exams.forEach(function (e) {
+          if (normKey(e.className) === normKey(newName)) e.classId = cls.id;
+        });
+        workspace.newspapers.forEach(function (n) {
+          if (normKey(n.className) === normKey(newName)) n.classId = cls.id;
+        });
+      }
+      result.class = cls;
+    } else if (action === 'class.delete') {
+      const idx = workspace.classes.findIndex(function (c) { return c.id === body.id; });
+      if (idx < 0) throw new Error('班级不存在');
+      const cls = workspace.classes[idx];
+      studentsStore = await loadStudents();
+      const count = studentsStore.students.filter(function (s) {
+        return normKey(s.className) === normKey(cls.name);
+      }).length;
+      if (count) throw new Error('班级内还有 ' + count + ' 名学生，请先转移或删除学生');
+      workspace.classes.splice(idx, 1);
+      result.deleted = true;
+    } else if (action === 'task.create') {
+      const title = String(body.title || '').trim();
+      if (!title) throw new Error('任务标题不能为空');
+      const classId = String(body.classId || '');
+      const cls = workspace.classes.find(function (c) { return c.id === classId; });
+      const className = cls ? cls.name : String(body.className || '').trim();
+      const batchId = uid('b_');
+      const points = Array.isArray(body.points) ? body.points.map(String).map(function (s) { return s.trim(); }).filter(Boolean) : [];
+      const batch = {
+        id: batchId,
+        title: title,
+        className: className,
+        wordLimit: String(body.wordLimit || '').trim(),
+        format: String(body.format || '').trim(),
+        points: points,
+        createdAt: now,
+        essays: []
+      };
+      db.batches.unshift(batch);
+      writeDb = true;
+      const task = {
+        id: workspaceUid('t_'),
+        type: body.type === 'exercise' ? 'exercise' : 'composition',
+        title: title,
+        classId: cls ? cls.id : '',
+        className: className,
+        dueAt: String(body.dueAt || ''),
+        scoreScale: String(body.scoreScale || '100分制'),
+        prompt: String(body.prompt || ''),
+        requirement: String(body.requirement || ''),
+        polishTypes: Array.isArray(body.polishTypes) ? body.polishTypes : [],
+        rubric: String(body.rubric || '高考体系评分标准'),
+        reviewState: '',
+        batchId: batchId,
+        createdAt: now,
+        updatedAt: now
+      };
+      workspace.tasks.unshift(task);
+      result.task = task;
+      result.batch = batch;
+    } else if (action === 'task.update') {
+      const task = workspace.tasks.find(function (t) { return t.id === body.id; });
+      if (!task) throw new Error('任务不存在');
+      ['title', 'dueAt', 'scoreScale', 'prompt', 'requirement', 'rubric'].forEach(function (key) {
+        if (body[key] !== undefined) task[key] = String(body[key] || '');
+      });
+      if (body.reviewState !== undefined) task.reviewState = String(body.reviewState || '');
+      if (Array.isArray(body.polishTypes)) task.polishTypes = body.polishTypes;
+      task.updatedAt = now;
+      const batch = findBatch(db, task.batchId);
+      if (batch) {
+        if (body.title !== undefined) batch.title = String(body.title || '') || '未命名作文题';
+        if (body.className !== undefined) batch.className = String(body.className || '').trim();
+      }
+      result.task = task;
+    } else if (action === 'task.delete') {
+      const idx = workspace.tasks.findIndex(function (t) { return t.id === body.id; });
+      if (idx < 0) throw new Error('任务不存在');
+      const task = workspace.tasks[idx];
+      workspace.tasks.splice(idx, 1);
+      if (body.deleteBatch) {
+        const bi = db.batches.findIndex(function (b) { return b.id === task.batchId; });
+        if (bi >= 0) {
+          await safeSnapshot(DB_FILE, 'db', {});
+          await removeFiles(db.batches[bi].essays || []);
+          db.batches.splice(bi, 1);
+          writeDb = true;
+        }
+      }
+      result.deleted = true;
+    } else if (action === 'question.create') {
+      const item = {
+        id: workspaceUid('q_'),
+        year: Number(body.year) || new Date().getFullYear(),
+        stage: String(body.stage || '初中'),
+        grade: String(body.grade || ''),
+        type: String(body.type || '命题作文'),
+        theme: String(body.theme || ''),
+        title: String(body.title || '').trim(),
+        prompt: String(body.prompt || '').trim(),
+        points: Array.isArray(body.points) ? body.points : [],
+        source: String(body.source || '教师录入'),
+        createdAt: now
+      };
+      if (!item.title) throw new Error('题目不能为空');
+      workspace.questions.unshift(item);
+      result.question = item;
+    } else if (action === 'question.update') {
+      const item = workspace.questions.find(function (q) { return q.id === body.id; });
+      if (!item) throw new Error('题目不存在');
+      ['year', 'stage', 'grade', 'type', 'theme', 'title', 'prompt', 'source'].forEach(function (key) {
+        if (body[key] !== undefined) item[key] = body[key];
+      });
+      if (Array.isArray(body.points)) item.points = body.points;
+      result.question = item;
+    } else if (action === 'question.delete') {
+      const idx = workspace.questions.findIndex(function (q) { return q.id === body.id; });
+      if (idx >= 0) workspace.questions.splice(idx, 1);
+      result.deleted = idx >= 0;
+    } else if (action === 'question.import') {
+      const items = Array.isArray(body.items) ? body.items : [];
+      items.forEach(function (q) {
+        if (!q || !q.title) return;
+        workspace.questions.unshift({
+          id: workspaceUid('q_'),
+          year: Number(q.year) || new Date().getFullYear(),
+          stage: String(q.stage || '初中'),
+          grade: String(q.grade || ''),
+          type: String(q.type || '命题作文'),
+          theme: String(q.theme || ''),
+          title: String(q.title),
+          prompt: String(q.prompt || ''),
+          points: Array.isArray(q.points) ? q.points : [],
+          source: String(q.source || '导入'),
+          createdAt: now
+        });
+      });
+      result.imported = items.length;
+    } else if (action === 'model.create') {
+      const item = {
+        id: workspaceUid('m_'),
+        title: String(body.title || '').trim(),
+        grade: String(body.grade || ''),
+        tags: Array.isArray(body.tags) ? body.tags : [],
+        author: String(body.author || ''),
+        content: String(body.content || '').trim(),
+        createdAt: now
+      };
+      if (!item.title || !item.content) throw new Error('范文标题和正文不能为空');
+      workspace.models.unshift(item);
+      result.model = item;
+    } else if (action === 'model.delete') {
+      const idx = workspace.models.findIndex(function (m) { return m.id === body.id; });
+      if (idx >= 0) workspace.models.splice(idx, 1);
+      result.deleted = idx >= 0;
+    } else if (action === 'material.create') {
+      const item = {
+        id: workspaceUid('mat_'),
+        title: String(body.title || '').trim(),
+        tags: Array.isArray(body.tags) ? body.tags : [],
+        content: String(body.content || '').trim(),
+        createdAt: now
+      };
+      if (!item.title || !item.content) throw new Error('素材标题和内容不能为空');
+      workspace.materials.unshift(item);
+      result.material = item;
+    } else if (action === 'material.delete') {
+      const idx = workspace.materials.findIndex(function (m) { return m.id === body.id; });
+      if (idx >= 0) workspace.materials.splice(idx, 1);
+      result.deleted = idx >= 0;
+    } else if (action === 'organization.create') {
+      const name = String(body.name || '').trim();
+      if (!name) throw new Error('组织名称不能为空');
+      const org = {
+        id: workspaceUid('org_'),
+        name: name,
+        role: 'owner',
+        inviteCode: crypto.randomBytes(4).toString('hex').toUpperCase(),
+        members: [],
+        createdAt: now
+      };
+      workspace.organizations.push(org);
+      result.organization = org;
+    } else if (action === 'organization.join') {
+      const code = String(body.inviteCode || '').trim().toUpperCase();
+      if (!/^[A-Z0-9]{5,12}$/.test(code)) throw new Error('邀请码需为 5–12 位大写字母或数字');
+      let org = workspace.organizations.find(function (o) { return o.inviteCode === code; });
+      if (!org) {
+        org = {
+          id: workspaceUid('org_'),
+          name: String(body.name || '新组织'),
+          role: 'member',
+          inviteCode: code,
+          members: [],
+          createdAt: now
+        };
+        workspace.organizations.push(org);
+      }
+      result.organization = org;
+    } else if (action === 'organization.delete') {
+      const idx = workspace.organizations.findIndex(function (o) { return o.id === body.id; });
+      if (idx >= 0) workspace.organizations.splice(idx, 1);
+      result.deleted = idx >= 0;
+    } else if (action === 'exam.create') {
+      const title = String(body.title || '').trim();
+      if (!title) throw new Error('考试名称不能为空');
+      const exam = {
+        id: workspaceUid('exam_'),
+        title: title,
+        classId: String(body.classId || ''),
+        className: String(body.className || ''),
+        grade: String(body.grade || ''),
+        scoreTotal: Number(body.scoreTotal) || 100,
+        requirement: String(body.requirement || ''),
+        status: 'draft',
+        students: [],
+        batchId: '',
+        createdAt: now,
+        updatedAt: now
+      };
+      workspace.exams.unshift(exam);
+      result.exam = exam;
+    } else if (action === 'exam.update') {
+      const exam = workspace.exams.find(function (e) { return e.id === body.id; });
+      if (!exam) throw new Error('考试任务不存在');
+      ['title', 'classId', 'className', 'grade', 'requirement', 'status', 'batchId'].forEach(function (key) {
+        if (body[key] !== undefined) exam[key] = body[key];
+      });
+      if (body.scoreTotal !== undefined) exam.scoreTotal = Number(body.scoreTotal) || 100;
+      if (Array.isArray(body.students)) exam.students = body.students;
+      exam.updatedAt = now;
+      result.exam = exam;
+    } else if (action === 'exam.delete') {
+      const idx = workspace.exams.findIndex(function (e) { return e.id === body.id; });
+      if (idx >= 0) workspace.exams.splice(idx, 1);
+      result.deleted = idx >= 0;
+    } else if (action === 'exam.import') {
+      const exam = workspace.exams.find(function (e) { return e.id === body.id; });
+      if (!exam) throw new Error('考试任务不存在');
+      exam.students = parseExamStudents(body.text || '');
+      exam.status = exam.students.length ? 'imported' : 'draft';
+      exam.updatedAt = now;
+      result.exam = exam;
+    } else if (action === 'exam.match') {
+      const exam = workspace.exams.find(function (e) { return e.id === body.id; });
+      if (!exam) throw new Error('考试任务不存在');
+      exam.students = Array.isArray(body.students) ? body.students : exam.students;
+      exam.status = 'matched';
+      exam.updatedAt = now;
+      result.exam = exam;
+    } else if (action === 'idea.generate') {
+      const idea = Object.assign({ id: workspaceUid('idea_'), status: 'completed' }, buildLocalIdea(body));
+      workspace.ideas.unshift(idea);
+      result.idea = idea;
+    } else if (action === 'idea.delete') {
+      const idx = workspace.ideas.findIndex(function (x) { return x.id === body.id; });
+      if (idx >= 0) workspace.ideas.splice(idx, 1);
+      result.deleted = idx >= 0;
+    } else if (action === 'growth.generate') {
+      result.report = buildGrowthReport(workspace, db, body);
+    } else if (action === 'growth.delete') {
+      const idx = workspace.growthReports.findIndex(function (x) { return x.id === body.id; });
+      if (idx >= 0) workspace.growthReports.splice(idx, 1);
+      result.deleted = idx >= 0;
+    } else if (action === 'newspaper.create') {
+      const paper = {
+        id: workspaceUid('paper_'),
+        title: String(body.title || '班级作文报'),
+        classId: String(body.classId || ''),
+        className: String(body.className || ''),
+        taskId: String(body.taskId || ''),
+        paper: String(body.paper || 'A4竖排'),
+        template: String(body.template || '素笺白'),
+        background: String(body.background || '无'),
+        source: String(body.source || 'transcription'),
+        preface: String(body.preface || ''),
+        pages: Number(body.pages) || 1,
+        works: Array.isArray(body.works) ? body.works : [],
+        createdAt: now,
+        updatedAt: now
+      };
+      workspace.newspapers.unshift(paper);
+      result.newspaper = paper;
+    } else if (action === 'newspaper.update') {
+      const paper = workspace.newspapers.find(function (x) { return x.id === body.id; });
+      if (!paper) throw new Error('作文报不存在');
+      ['title', 'classId', 'className', 'taskId', 'paper', 'template', 'background', 'source', 'preface', 'fontSize']
+        .forEach(function (key) { if (body[key] !== undefined) paper[key] = body[key]; });
+      if (body.pages !== undefined) paper.pages = Math.max(1, Number(body.pages) || 1);
+      if (Array.isArray(body.works)) paper.works = body.works;
+      if (Array.isArray(body.layout)) paper.layout = body.layout;
+      paper.updatedAt = now;
+      result.newspaper = paper;
+    } else if (action === 'newspaper.delete') {
+      const idx = workspace.newspapers.findIndex(function (x) { return x.id === body.id; });
+      if (idx >= 0) workspace.newspapers.splice(idx, 1);
+      result.deleted = idx >= 0;
+    } else if (action === 'settings.update') {
+      workspace.settings = Object.assign({}, workspace.settings, body.settings || {});
+      result.settings = workspace.settings;
+    } else {
+      throw new Error('未知工作区操作：' + action);
+    }
+
+    await writeJson(WORKSPACE_FILE, workspace);
+    if (writeDb) await writeJson(DB_FILE, db);
+    if (writeStudents && studentsStore) await writeJson(STUDENTS_FILE, studentsStore);
+    return Object.assign({ ok: true, workspace: buildWorkspaceResponse(workspace, db, studentsStore || await loadStudents()) }, result);
+  });
+}
+
 async function handleApi(req, res, pathname, query) {
   /* ---- 读取配置（API Key 脱敏） ---- */
   if (pathname === '/api/state') {
-    const settings = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
+    const settings = await loadSettings();
     const promptText = rubricOnly(await fsp.readFile(PROMPT_FILE, 'utf8').catch(() => DEFAULT_PROMPT));
     const db = await loadDb();
     const batches = db.batches.map((b) => ({
@@ -2615,11 +3313,26 @@ async function handleApi(req, res, pathname, query) {
 
   const body = req.method === 'POST' ? await readBody(req) : {};
 
+  /* ---- 教学平台工作区：班级、作业、题库、范文、报告、考试、作文报 ---- */
+  if (pathname === '/api/workspace' && req.method === 'GET') {
+    const workspace = await loadWorkspace();
+    const db = await loadDb();
+    const students = await loadStudents();
+    return sendJson(res, 200, { ok: true, workspace: buildWorkspaceResponse(workspace, db, students) });
+  }
+  if (pathname === '/api/workspace/action' && req.method === 'POST') {
+    try {
+      return sendJson(res, 200, await runWorkspaceAction(body));
+    } catch (err) {
+      return sendJson(res, 200, { ok: false, error: String(err.message || err) });
+    }
+  }
+
   /* ---- 保存配置 ---- */
   if (pathname === '/api/settings') {
     // 读-改-写整段包进 withData：并发保存配置（双开标签页）不该互相覆盖丢更新
     return await withData(async function () {
-      const cur = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
+      const cur = await loadSettings();
       const next = {
         baseUrl: body.baseUrl !== undefined ? String(body.baseUrl).trim() : cur.baseUrl,
         model: body.model !== undefined ? String(body.model).trim() : cur.model,
@@ -2636,7 +3349,7 @@ async function handleApi(req, res, pathname, query) {
           return k !== '' ? k : cur.apiKey;
         })()
       };
-      await writeJson(SETTINGS_FILE, next);
+      await writeSettings(next);
       if (typeof body.prompt === 'string' && body.prompt.trim()) {
         if (body.prompt.trim() === '__DEFAULT__') {
           await writeAtomic(PROMPT_FILE, DEFAULT_PROMPT);
@@ -2655,7 +3368,7 @@ async function handleApi(req, res, pathname, query) {
 
   /* ---- 测试接口连通性 ---- */
   if (pathname === '/api/test') {
-    const settings = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
+    const settings = await loadSettings();
     if (!settings.apiKey || !settings.baseUrl || !settings.model) {
       return sendJson(res, 200, { ok: false, error: '请先填写并保存接口地址、模型名称与 API Key' });
     }
@@ -2698,7 +3411,7 @@ async function handleApi(req, res, pathname, query) {
 
   /* ---- 拍照识别作文题目与要点 ---- */
   if (pathname === '/api/parse-question') {
-    const settings = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
+    const settings = await loadSettings();
     if (!settings.apiKey || !settings.apiKey.trim()) {
       return sendJson(res, 200, { ok: false, error: '尚未配置 API Key，请到「设置」填写后再使用拍照识别' });
     }
@@ -2840,7 +3553,7 @@ async function handleApi(req, res, pathname, query) {
 
   /* ---- 批改一篇 ---- */
   if (pathname === '/api/grade') {
-    const settings = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
+    const settings = await loadSettings();
     if (!settings.apiKey || !settings.apiKey.trim()) return sendJson(res, 400, { ok: false, error: '尚未配置 API Key，请到「设置」填写' });
     if (!settings.baseUrl || !settings.model) return sendJson(res, 400, { ok: false, error: '尚未配置接口地址或模型名称' });
     // 评分标准来自可编辑的 prompt.txt（读不到或空文件回退内置默认）；输出格式契约永远由程序拼接
@@ -3015,7 +3728,7 @@ async function handleApi(req, res, pathname, query) {
 
   /* ---- 为某一篇生成优化范文 ---- */
   if (pathname === '/api/essay/model') {
-    const settings = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
+    const settings = await loadSettings();
     if (!settings.apiKey || !settings.apiKey.trim()) {
       return sendJson(res, 200, { ok: false, error: '尚未配置 API Key，请到「设置」填写' });
     }
@@ -3188,6 +3901,71 @@ async function handleApi(req, res, pathname, query) {
     });
   }
 
+  if (pathname === '/api/student/template.xlsx' && req.method === 'GET') {
+    const className = String(query.get('className') || '').trim();
+    const file = buildRosterXlsx(className);
+    const downloadName = (className || '班级') + '-学生名单模板.xlsx';
+    res.writeHead(200, {
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(downloadName),
+      'Content-Length': file.length,
+      'Cache-Control': 'no-store'
+    });
+    return res.end(file);
+  }
+
+  /* ---- 直接导入 Excel / CSV 名单（不调用模型） ---- */
+  if (pathname === '/api/student/import-file' && req.method === 'POST') {
+    return await withData(async function () {
+      const className = String(body.className || '').trim();
+      if (!className) return sendJson(res, 200, { ok: false, error: '班级名称不能为空' });
+      const b64 = String(body.dataBase64 || '').replace(/^data:[^,]*,/, '');
+      const buf = Buffer.from(b64, 'base64');
+      if (!buf.length) return sendJson(res, 200, { ok: false, error: '文件内容是空的' });
+      if (buf.length > 5 * 1024 * 1024) return sendJson(res, 200, { ok: false, error: '文件超过 5MB，请拆分后再导入' });
+      let text;
+      try {
+        text = rosterFileToText(String(body.name || ''), buf);
+      } catch (err) {
+        return sendJson(res, 200, { ok: false, error: String(err.message || err) });
+      }
+      const items = parseRosterText(text);
+      if (!items.length) {
+        return sendJson(res, 200, {
+          ok: false,
+          error: '没有解析出学生。请使用模板中的“学号 / 姓名”两列，或改为文本粘贴导入。'
+        });
+      }
+      const store = await loadStudents();
+      const now = new Date().toISOString();
+      let added = 0, merged = 0;
+      items.forEach(function (item) {
+        const key = studentKey(className, item.name);
+        const hit = store.students.find(function (student) { return student.key === key; });
+        if (hit) {
+          if (!hit.seatNo && item.seatNo) hit.seatNo = item.seatNo;
+          hit.manual = true;
+          hit.updatedAt = now;
+          merged++;
+          return;
+        }
+        store.students.push({
+          id: uid('s_'),
+          key: key,
+          name: item.name,
+          className: className,
+          seatNo: item.seatNo,
+          manual: true,
+          createdAt: now,
+          updatedAt: now
+        });
+        added++;
+      });
+      await writeJson(STUDENTS_FILE, store);
+      return sendJson(res, 200, { ok: true, added: added, merged: merged, total: items.length });
+    });
+  }
+
   /* ---- 批量建立学生档案：还没批改到作文的学生先建档（如开学初录全班名单） ----
      文本格式与班级名单一致：每行一个，支持「24 同学A」「同学A 24」「同学A」。
      manual 标记让这些零作文档案不会被 rebuildStudents 当残留清掉；
@@ -3225,7 +4003,7 @@ async function handleApi(req, res, pathname, query) {
 
   /* ---- 班级共性分析 + 教学建议（AI 生成，纯文本，成本低） ---- */
   if (pathname === '/api/class/analysis') {
-    const settings = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
+    const settings = await loadSettings();
     if (!settings.apiKey || !settings.apiKey.trim()) return sendJson(res, 200, { ok: false, error: '尚未配置 API Key，请到「设置」填写' });
     if (!settings.baseUrl || !settings.model) return sendJson(res, 200, { ok: false, error: '尚未配置接口地址或模型名称' });
     const db0 = await loadDb();
@@ -3288,7 +4066,7 @@ async function handleApi(req, res, pathname, query) {
      批改时若没认出姓名会自动跑一次；教师也可以在详情里点「识别姓名」重跑。
      传 force: true 表示「以这次识别为准」，连 AI 上一次认出来的姓名也允许改掉。 */
   if (pathname === '/api/identity/scan') {
-    const settings = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
+    const settings = await loadSettings();
     if (!settings.apiKey || !settings.apiKey.trim()) {
       return sendJson(res, 200, { ok: false, error: '尚未配置 API Key，请到「设置」填写' });
     }
@@ -3459,7 +4237,7 @@ async function handleApi(req, res, pathname, query) {
 
   /* ---- 花名册文件导入：xlsx/csv 提取文本 → AI 识别（格式不固定）→ 预览；确认后应用 ---- */
   if (pathname === '/api/roster/import-preview') {
-    const settings = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
+    const settings = await loadSettings();
     if (!settings.apiKey || !settings.apiKey.trim()) {
       return sendJson(res, 200, { ok: false, error: '尚未配置 API Key：花名册识别要用一次文本模型，请到「设置」填写后再导入' });
     }
@@ -4019,6 +4797,11 @@ const server = http.createServer(async (req, res) => {
   // 127.0.0.1 后冒充同源来读本地学生数据。正常访问（127.0.0.1 / localhost + 端口）不受影响。
   const host = String(req.headers.host || '').toLowerCase();
   if (host !== HOST + ':' + PORT && host !== 'localhost:' + PORT) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('forbidden');
+    return;
+  }
+  if (WORKER_TOKEN && String(req.headers['x-dianmo-worker-token'] || '') !== WORKER_TOKEN) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('forbidden');
     return;

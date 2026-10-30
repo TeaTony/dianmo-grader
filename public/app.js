@@ -360,12 +360,23 @@ async function replayHistory(direction) {
   }
 }
 
+window.DianmoHistory = {
+  record: recordHistory,
+  replay: replayHistory,
+  markSaved: function (el) {
+    if (el && el.dataset) el.dataset.platformUndoReady = '1';
+  },
+  markEditing: function (el) {
+    if (el && el.dataset) delete el.dataset.platformUndoReady;
+  }
+};
+
 document.addEventListener('keydown', function (ev) {
   if (!(ev.metaKey || ev.ctrlKey) || ev.altKey) return;
   const key = String(ev.key || '').toLowerCase();
   const redo = ev.shiftKey || key === 'y';
   if (key !== 'z' && key !== 'y') return;
-  if (isEditableTarget(ev.target)) return;
+  if (isEditableTarget(ev.target) && ev.target.dataset.platformUndoReady !== '1') return;
   ev.preventDefault();
   replayHistory(redo ? 'redo' : 'undo');
 });
@@ -3738,6 +3749,7 @@ async function renderStudentDetail(id) {
     '<div><label class="lb">姓名</label><input type="text" class="student-edit" id="stName" data-sid="' + s.id + '" value="' + esc(s.name) + '"></div>' +
     '<div><label class="lb">班级</label><input type="text" class="student-edit" id="stClass" data-sid="' + s.id + '" value="' + esc(s.className || '') + '"></div>' +
     '<div><label class="lb">学号</label><input type="text" class="student-edit" id="stNo" data-sid="' + s.id + '" value="' + esc(s.seatNo || '') + '"></div>' +
+    '<div style="flex:0 0 auto;min-width:0"><button class="btn sm" id="btnStuGrowth" data-sid="' + s.id + '" data-stun="' + esc(s.name) + '" data-stucls="' + esc(s.className || '') + '">成长报告</button></div>' +
     '<div style="flex:0 0 auto;min-width:0"><button class="btn sm ghost" id="btnDelStu" data-sid="' + s.id + '" data-stun="' + esc(s.name) + '" data-sturc="' + recs.length + '">删除该学生</button></div>' +
     '</div>';
   // 成绩走势
@@ -4116,6 +4128,35 @@ document.getElementById('recBody').addEventListener('click', function (ev) {
 });
 
 document.getElementById('stuDetail').addEventListener('click', function (ev) {
+  const growth = ev.target.closest('#btnStuGrowth');
+  if (growth) {
+    const id = growth.getAttribute('data-sid');
+    const name = growth.getAttribute('data-stun');
+    const className = growth.getAttribute('data-stucls');
+    const semester = new Date().getFullYear() + '学年秋季学期';
+    api('/api/workspace/action', {
+      action: 'growth.generate',
+      reportType: 'student',
+      studentId: id,
+      studentName: name,
+      className: className,
+      semester: semester
+    }).then(async function (result) {
+      if (!result.ok) throw new Error(result.error || '生成失败');
+      const platform = window.DianmoPlatform;
+      platform.P.growthType = 'student';
+      await platform.reload();
+      const cls = (platform.P.workspace.classes || []).find(function (item) {
+        return platform.norm(item.name) === platform.norm(className);
+      });
+      platform.P.growthClassId = cls ? cls.id : '';
+      platform.P.growthStudentId = id;
+      platform.P.growthSemester = semester;
+      closeStudentDrawer();
+      platform.nav('growth');
+    }).catch(function (err) { alert('生成失败：' + err.message); });
+    return;
+  }
   const del = ev.target.closest('#btnDelStu');
   if (del) { deleteStudent(del.dataset.sid, del.dataset.stun, Number(del.dataset.sturc || 0)); return; }
 });
