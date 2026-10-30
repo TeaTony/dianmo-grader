@@ -6,7 +6,8 @@ const next = new URLSearchParams(location.search).get('next');
 function field(label, name, type) {
   return '<div class="auth-field"><label for="' + name + '">' + label +
     '</label><input id="' + name + '" name="' + name + '" type="' + type +
-    '" autocomplete="' + (type === 'password' ? 'current-password' : 'username') + '"></div>';
+    '" autocomplete="' + (type === 'password' ? 'current-password' : 'username') + '">' +
+    (type === 'password' ? '<span class="auth-hint">至少 8 位</span>' : '') + '</div>';
 }
 
 async function post(path, body) {
@@ -48,6 +49,7 @@ function renderLogin() {
       finish(data.user);
     } catch (err) {
       message.textContent = err.message;
+      message.scrollIntoView({ block: 'center' });
       btn.disabled = false;
     }
   });
@@ -83,11 +85,24 @@ function renderBootstrap() {
     message.textContent = '';
     const values = {};
     new FormData(ev.currentTarget).forEach((value, key) => { values[key] = String(value); });
+    if (String(values.adminPassword || '').length < 8) {
+      message.textContent = '管理员密码至少 8 位';
+      document.getElementById('adminPassword').focus();
+      btn.disabled = false;
+      return;
+    }
+    if (String(values.teacherPassword || '').length < 8) {
+      message.textContent = '教师密码至少 8 位';
+      document.getElementById('teacherPassword').focus();
+      btn.disabled = false;
+      return;
+    }
     try {
       const data = await post('/api/auth/bootstrap', values);
       finish(data.user);
     } catch (err) {
       message.textContent = err.message;
+      message.scrollIntoView({ block: 'center' });
       btn.disabled = false;
     }
   });

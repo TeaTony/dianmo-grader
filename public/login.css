@@ -52,6 +52,7 @@ button, input { font: inherit; }
 .auth-section h2 { margin: 0; font-size: 14px; }
 .auth-field { display: grid; gap: 6px; }
 .auth-field label { color: var(--muted); font-size: 12px; }
+.auth-hint { color: var(--muted); font-size: 10px; line-height: 1.2; }
 .auth-field input {
   width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
   background: #f8fafc; color: var(--ink); outline: none;

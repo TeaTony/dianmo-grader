@@ -482,18 +482,20 @@ async function handleAuthApi(req, res, pathname) {
     if (store.hasAdmin()) return sendJson(res, 409, { ok: false, error: '平台已初始化' });
     const body = await readBody(req, 16 * 1024);
     const result = await withAudit(null, 'platform.bootstrap', null, async () => {
-      const admin = store.createUser({
-        username: body.adminUsername,
-        displayName: body.adminDisplayName || '平台管理员',
-        password: body.adminPassword,
-        role: ROLE_ADMIN
-      });
-      const teacher = store.createUser({
-        username: body.teacherUsername,
-        displayName: body.teacherDisplayName || '教师',
-        password: body.teacherPassword,
-        role: ROLE_TEACHER
-      });
+      const [admin, teacher] = store.createUsersAtomically([
+        {
+          username: body.adminUsername,
+          displayName: body.adminDisplayName || '平台管理员',
+          password: body.adminPassword,
+          role: ROLE_ADMIN
+        },
+        {
+          username: body.teacherUsername,
+          displayName: body.teacherDisplayName || '教师',
+          password: body.teacherPassword,
+          role: ROLE_TEACHER
+        }
+      ]);
       const legacy = await copyLegacyData(dataDirFor(teacher));
       await migrateSettingsEncryption(teacher);
       return { admin, teacher, migrated: legacy };

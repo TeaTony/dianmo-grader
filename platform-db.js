@@ -133,6 +133,18 @@ class PlatformDB {
     return this.getUserById(id);
   }
 
+  createUsersAtomically(inputs) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const users = inputs.map((input) => this.createUser(input));
+      this.db.exec('COMMIT');
+      return users;
+    } catch (err) {
+      try { this.db.exec('ROLLBACK'); } catch (_) { /* ignore */ }
+      throw err;
+    }
+  }
+
   getUserById(id) {
     return this.db.prepare('SELECT * FROM users WHERE id=?').get(String(id || '')) || null;
   }
