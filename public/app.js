@@ -25,7 +25,8 @@ const S = {
   dupYellow: false,     // 黄线（同模板疑似）默认收起，展开过才置 true
   dupDead: false,       // 已标记误报的那一叠默认也收起
   dupScroll: null,      // 浮层上次的滚动位置，点「看全文」重渲染后不跳回顶部
-  essayFilter: 'all'    // 作文列表筛选：all / todo / dup / bad
+  essayFilter: 'all',   // 作文列表筛选：all / todo / dup / bad
+  recordTab: 'stats'    // 记录页子视图：stats / roster
 };
 
 /* ==================================================================
@@ -285,17 +286,43 @@ function identityShot(file) {
 /* ==================================================================
    视图切换
    ================================================================== */
+function syncPageContext(button) {
+  const title = button.getAttribute('data-title') || button.textContent.trim();
+  const desc = button.getAttribute('data-desc') || '';
+  const titleEl = document.getElementById('pageTitle');
+  const descEl = document.getElementById('pageDesc');
+  if (titleEl) titleEl.textContent = title;
+  if (descEl) descEl.textContent = desc;
+}
+
+function closeMobileNav() {
+  document.body.classList.remove('nav-open');
+}
+
 document.querySelectorAll('.topnav button').forEach(function (b) {
   b.addEventListener('click', function () {
-    document.querySelectorAll('.topnav button').forEach((x) => x.classList.remove('on'));
+    document.querySelectorAll('.topnav button').forEach(function (x) {
+      x.classList.remove('on');
+      x.removeAttribute('aria-current');
+    });
     document.querySelectorAll('.view').forEach((x) => x.classList.remove('on'));
     b.classList.add('on');
+    b.setAttribute('aria-current', 'page');
     document.getElementById('view-' + b.dataset.v).classList.add('on');
+    syncPageContext(b);
+    closeMobileNav();
     if (b.dataset.v === 'records') renderRecords();
     if (b.dataset.v === 'archive') renderArchive();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 });
+
+const appMenuBtn = document.getElementById('appMenuBtn');
+const sidebarBackdrop = document.getElementById('sidebarBackdrop');
+if (appMenuBtn) appMenuBtn.addEventListener('click', function () {
+  document.body.classList.toggle('nav-open');
+});
+if (sidebarBackdrop) sidebarBackdrop.addEventListener('click', closeMobileNav);
 
 /* 数据文件损坏后从快照自动恢复过 —— 这件事必须让老师知道，不能悄悄发生 */
 function notifyRecovery(list) {
@@ -1853,6 +1880,51 @@ function reviewForm(e, r) {
 
 const splitLines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
 
+function openReviewDrawer(id) {
+  const b = S.current;
+  const e = b && b.essays.find(function (x) { return x.id === id; });
+  if (!e) return;
+  const r = eff(e) || {};
+  S.editing = id;
+  const title = document.getElementById('reviewDrawerTitle');
+  const body = document.getElementById('reviewDrawerBody');
+  const foot = document.getElementById('reviewDrawerFoot');
+  const drawer = document.getElementById('reviewDrawer');
+  const backdrop = document.getElementById('drawerBackdrop');
+  const who = (e.identity && e.identity.name) ? ' · ' + e.identity.name : '';
+  if (title) title.textContent = e.no + ' 号作文复核' + who;
+  if (body) {
+    body.innerHTML = identityBlock(e) + reviewForm(e, r);
+  }
+  if (foot) {
+    foot.innerHTML = '<button class="btn" data-act="save" data-id="' + e.id + '">保存复核结果</button>' +
+      '<button class="btn ghost" data-act="cancel" data-id="' + e.id + '">取消</button>' +
+      '<button class="btn ghost" data-act="restore" data-id="' + e.id + '">撤回为 AI 原评</button>';
+  }
+  if (drawer) {
+    drawer.classList.add('on');
+    drawer.setAttribute('aria-hidden', 'false');
+  }
+  if (backdrop) backdrop.classList.add('on');
+  document.body.classList.add('drawer-open');
+  if (body) body.scrollTop = 0;
+}
+
+function closeReviewDrawer() {
+  const drawer = document.getElementById('reviewDrawer');
+  const backdrop = document.getElementById('drawerBackdrop');
+  const stuBox = document.getElementById('stuDetail');
+  S.editing = null;
+  if (drawer) {
+    drawer.classList.remove('on');
+    drawer.setAttribute('aria-hidden', 'true');
+  }
+  if (!stuBox || stuBox.style.display !== 'block') {
+    if (backdrop) backdrop.classList.remove('on');
+    document.body.classList.remove('drawer-open');
+  }
+}
+
 /* ---------- 结果区交互 ---------- */
 /* 结果列表上方的分段筛选：只切显示，不碰批量按钮的作用范围 */
 document.getElementById('essayTools').addEventListener('click', function (ev) {
@@ -1862,7 +1934,7 @@ document.getElementById('essayTools').addEventListener('click', function (ev) {
   renderEssays();
 });
 
-document.getElementById('essayList').addEventListener('click', async function (ev) {
+async function handleEssayAction(ev) {
   // 卡片上的「雷」标记走雷同浮层那一套动作，别被下面的卡片展开逻辑吃掉
   const dupEl = ev.target.closest('[data-dupact]');
   if (dupEl) { dupAct(dupEl); return; }
@@ -1881,13 +1953,13 @@ document.getElementById('essayList').addEventListener('click', async function (e
     renderEssays();
     return;
   }
-  if (act === 'review') { S.editing = id; S.rowOpen.add(String(id)); renderEssays(); return; }
-  if (act === 'cancel') { S.editing = null; renderEssays(); return; }
+  if (act === 'review') { S.rowOpen.delete(String(id)); renderEssays(); openReviewDrawer(id); return; }
+  if (act === 'cancel') { closeReviewDrawer(); renderEssays(); return; }
 
   if (act === 'restore') {
     if (!confirm('撤回后这篇恢复为 AI 初评结果，你刚才的修改会丢失。确定吗？')) return;
     await api('/api/review', { batchId: b.id, essayId: id, review: null });
-    S.editing = null;
+    closeReviewDrawer();
     await refreshCurrent();
     renderEssays();
     return;
@@ -1919,7 +1991,7 @@ document.getElementById('essayList').addEventListener('click', async function (e
     };
     const res = await api('/api/review', { batchId: b.id, essayId: id, review: review });
     if (!res.ok) { alert('保存失败：' + res.error); return; }
-    S.editing = null;
+    closeReviewDrawer();
     await refreshCurrent();
     renderWorkbench();
     await refreshSummaries();
@@ -1945,6 +2017,7 @@ document.getElementById('essayList').addEventListener('click', async function (e
 
   if (act === 'saveid') {
     await saveIdentityFromCard(id);
+    closeReviewDrawer();
     return;
   }
 
@@ -1954,6 +2027,7 @@ document.getElementById('essayList').addEventListener('click', async function (e
     const el = document.getElementById('idn-' + id);
     if (el) el.value = nm;
     await saveIdentityFromCard(id);
+    closeReviewDrawer();
     return;
   }
 
@@ -1969,6 +2043,7 @@ document.getElementById('essayList').addEventListener('click', async function (e
     if (i4 > -1) S.current.essays[i4] = res.essay;
     renderEssays();
     await refreshSummaries();
+    closeReviewDrawer();
     const idt2 = res.essay.identity || {};
     if (!idt2.name) {
       const sc = res.scan || {};
@@ -1985,11 +2060,15 @@ document.getElementById('essayList').addEventListener('click', async function (e
     const r = await api('/api/essay/delete', { batchId: b.id, essayId: id });
     warnCleanup(r);
     S.current.essays = S.current.essays.filter((x) => x.id !== id);
+    closeReviewDrawer();
     renderWorkbench();
     await refreshSummaries();
     return;
   }
-});
+}
+
+document.getElementById('essayList').addEventListener('click', handleEssayAction);
+document.getElementById('reviewDrawer').addEventListener('click', handleEssayAction);
 
 /* ---------- 工作台表格的交互（与登分表同一套：行展开 / 勾选 / 工具行 / 行内编辑） ---------- */
 
@@ -2142,6 +2221,27 @@ document.getElementById('essayList').addEventListener('input', function (ev) {
     ? '四维合计 ' + sum + ' 分 ＝ 最终得分 ' + sc + ' 分 ✓'
     : '⚠ 四维合计 ' + sum + ' 分，最终得分 ' + sc + ' 分，差 ' + Math.abs(sc - sum) + ' 分。两者相等才不会有争议。';
 });
+
+document.getElementById('reviewDrawer').addEventListener('input', function (ev) {
+  const t = ev.target;
+  const id = S.editing;
+  if (!t || !t.id || !id || t.id.indexOf('rv-') !== 0) return;
+  const box = document.getElementById('rvsum-' + id);
+  if (!box) return;
+  const val = (p) => Number((document.getElementById(p + '-' + id) || {}).value) || 0;
+  const sum = val('rv-c') + val('rv-l') + val('rv-s') + val('rv-h');
+  const sc = val('rv-score');
+  box.style.color = sum === sc ? '' : 'var(--warn)';
+  box.textContent = sum === sc
+    ? '四维合计 ' + sum + ' 分 ＝ 最终得分 ' + sc + ' 分 ✓'
+    : '⚠ 四维合计 ' + sum + ' 分，最终得分 ' + sc + ' 分，差 ' + Math.abs(sc - sum) + ' 分。两者相等才不会有争议。';
+});
+
+document.getElementById('reviewDrawerClose').addEventListener('click', closeReviewDrawer);
+document.getElementById('drawerBackdrop').addEventListener('click', function () {
+  closeReviewDrawer();
+  closeStudentDrawer();
+});
 document.getElementById('modal').addEventListener('click', function (ev) {
   if (ev.target === this) this.classList.remove('on');
 });
@@ -2153,7 +2253,11 @@ document.addEventListener('keydown', function (ev) {
   const d = document.getElementById('dupModal');
   if (d && d.classList.contains('on')) { closeDupOverlay(); return; }
   const r = document.getElementById('recModal');
-  if (r && r.classList.contains('on')) r.classList.remove('on');
+  if (r && r.classList.contains('on')) { r.classList.remove('on'); return; }
+  const review = document.getElementById('reviewDrawer');
+  if (review && review.classList.contains('on')) { closeReviewDrawer(); return; }
+  const stu = document.getElementById('stuDetail');
+  if (stu && stu.style.display === 'block') closeStudentDrawer();
 });
 
 /* ==================================================================
@@ -2182,11 +2286,31 @@ document.getElementById('batchList').addEventListener('click', function (ev) {
   renderRecords();
 });
 
+function applyRecordTab() {
+  const view = document.getElementById('view-records');
+  if (!view) return;
+  view.classList.toggle('view-records-stats', S.recordTab === 'stats');
+  view.classList.toggle('view-records-roster', S.recordTab === 'roster');
+  document.querySelectorAll('[data-recordtab]').forEach(function (btn) {
+    const selected = btn.getAttribute('data-recordtab') === S.recordTab;
+    btn.classList.toggle('on', selected);
+    btn.setAttribute('aria-selected', String(selected));
+  });
+}
+
+document.querySelectorAll('[data-recordtab]').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    S.recordTab = btn.getAttribute('data-recordtab') || 'stats';
+    applyRecordTab();
+  });
+});
+
 async function renderRecords() {
   const id = S.recordBatch || (S.current ? S.current.id : (S.batches[0] && S.batches[0].id));
   if (!id) {
     document.getElementById('statCard').style.display = 'none';
     document.getElementById('rosterCard').style.display = 'none';
+    applyRecordTab();
     return;
   }
   const r = await api('/api/batch/get', { id: id });
@@ -2239,6 +2363,7 @@ async function renderRecords() {
     }
   });
   renderRoster(b);
+  applyRecordTab();
 }
 
 /* 旧数据没有作文标识时，本地从识别原文补出标题与首句（不调 AI，零成本），每批次只跑一次 */
@@ -3139,6 +3264,26 @@ function renderStudentList() {
   box.innerHTML = html;
 }
 
+function openStudentDrawer() {
+  const box = document.getElementById('stuDetail');
+  const backdrop = document.getElementById('drawerBackdrop');
+  if (!box) return;
+  box.style.display = 'block';
+  if (backdrop) backdrop.classList.add('on');
+  document.body.classList.add('drawer-open');
+}
+
+function closeStudentDrawer() {
+  const box = document.getElementById('stuDetail');
+  const review = document.getElementById('reviewDrawer');
+  const backdrop = document.getElementById('drawerBackdrop');
+  if (box) box.style.display = 'none';
+  if (!review || !review.classList.contains('on')) {
+    if (backdrop) backdrop.classList.remove('on');
+    document.body.classList.remove('drawer-open');
+  }
+}
+
 async function renderStudentDetail(id) {
   const box = document.getElementById('stuDetail');
   const r = await api('/api/student', { id: id });
@@ -3146,7 +3291,8 @@ async function renderStudentDetail(id) {
   const s = r.student;
   const recs = r.records || [];
 
-  let h = '<div class="card-h"><span class="dot">◍</span>' + esc(s.name) +
+  let h = '<button class="stu-drawer-close" id="btnStuDrawerClose" aria-label="关闭学生档案">×</button>' +
+    '<div class="card-h"><span class="dot">◍</span>' + esc(s.name) +
     '<span class="sub">' + esc(s.className || '未填班级') + (s.seatNo ? ' · 学号 ' + esc(s.seatNo) : '') +
     ' · 共 ' + recs.length + ' 次作文</span></div>';
 
@@ -3202,8 +3348,8 @@ async function renderStudentDetail(id) {
 
   S.stuRecords = recs;
   box.innerHTML = h;
-  box.style.display = 'block';
-  if (box.scrollIntoView) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  box.scrollTop = 0;
+  openStudentDrawer();
 }
 
 /* 档案里点开某一篇：完整批改信息（原图 + 判定过程） */
@@ -3301,7 +3447,7 @@ document.getElementById('classList').addEventListener('click', async function (e
     alert('已删除：' + r.deletedStudents + ' 名学生、' + r.removedEssays + ' 篇作文' +
       (r.clearedBatches ? '，' + r.clearedBatches + ' 个批次的默认班级已清空' : '') + '。');
     if (S.archClass === className) S.archClass = '';
-    document.getElementById('stuDetail').style.display = 'none';
+    closeStudentDrawer();
     await renderArchive();
     return;
   }
@@ -3310,7 +3456,7 @@ document.getElementById('classList').addEventListener('click', async function (e
   S.archClass = c.dataset.cls;
   // 未归名作文的勾选只在「当前班级」内有意义，切班级清掉，避免计数/按钮残留
   S.unCk = new Set();
-  document.getElementById('stuDetail').style.display = 'none';
+  closeStudentDrawer();
   renderClassList();
   renderStudentList();
 });
@@ -3470,7 +3616,7 @@ document.getElementById('btnStuDelBatch').addEventListener('click', async functi
   const r = await api('/api/student/delete', { ids: picked.map(function (s) { return s.id; }) });
   if (!r.ok) { alert('删除失败：' + r.error); return; }
   S.stuCk.clear();
-  document.getElementById('stuDetail').style.display = 'none';
+  closeStudentDrawer();
   await renderArchive();
 });
 document.getElementById('stuCkAll').addEventListener('click', function () {
@@ -3492,11 +3638,15 @@ async function deleteStudent(id, name, recCount) {
   if (!r.ok) { alert('删除失败：' + r.error); return; }
   (S.stuCk || (S.stuCk = new Set())).delete(id);
   await renderArchive();
-  document.getElementById('stuDetail').style.display = 'none';
+  closeStudentDrawer();
 }
 
 /* 作文明细表：点行看详情 */
 document.getElementById('stuDetail').addEventListener('click', function (ev) {
+  if (ev.target.closest('#btnStuDrawerClose')) {
+    closeStudentDrawer();
+    return;
+  }
   const tr = ev.target.closest('[data-rec]');
   if (!tr) return;
   openRecDetail(S.stuRecords[Number(tr.dataset.rec)]);
