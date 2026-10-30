@@ -20,13 +20,15 @@ const S = {
   qThumb: '',
   batchEditId: null,
   stuRecords: [],
+  stuDetailId: null,
+  undoStack: [],
+  redoStack: [],
   dupFull: new Set(),   // 雷同浮层里点开了「对照原文」的那几对
   dupWhole: new Set(),  // 其中又点了「看全文」的那几对（其余只显示片段前后一小段）
   dupYellow: false,     // 黄线（同模板疑似）默认收起，展开过才置 true
   dupDead: false,       // 已标记误报的那一叠默认也收起
   dupScroll: null,      // 浮层上次的滚动位置，点「看全文」重渲染后不跳回顶部
-  essayFilter: 'all',   // 作文列表筛选：all / todo / dup / bad
-  recordTab: 'stats'    // 记录页子视图：stats / roster
+  essayFilter: 'all'    // 作文列表筛选：all / todo / dup / bad
 };
 
 /* ==================================================================
@@ -190,6 +192,184 @@ function fmtDate(iso) {
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
 
+/* 表格筛选与排序：每个表独立保存状态，列头点击排序，第二行输入筛选值 */
+const GRID = {
+  wb: { filters: {}, sortKey: 'no', sortDir: 'asc' },
+  roster: { filters: {}, sortKey: 'no', sortDir: 'asc' },
+  students: { filters: {}, sortKey: 'name', sortDir: 'asc' },
+  unnamed: { filters: {}, sortKey: 'no', sortDir: 'asc' },
+  history: { filters: {}, sortKey: 'date', sortDir: 'asc' }
+};
+
+function gridState(name) {
+  return GRID[name] || (GRID[name] = { filters: {}, sortKey: '', sortDir: 'asc' });
+}
+
+function gridCompare(a, b) {
+  const an = Number(a), bn = Number(b);
+  if (a !== '' && b !== '' && Number.isFinite(an) && Number.isFinite(bn)) return an - bn;
+  return String(a === undefined || a === null ? '' : a)
+    .localeCompare(String(b === undefined || b === null ? '' : b), 'zh-CN', { numeric: true, sensitivity: 'base' });
+}
+
+function gridFilterMatch(value, query) {
+  const q = String(query || '').trim().toLowerCase();
+  return !q || String(value === undefined || value === null ? '' : value).toLowerCase().includes(q);
+}
+
+function applyGrid(items, name, valueOf) {
+  const state = gridState(name);
+  const filters = Object.keys(state.filters).filter(function (key) {
+    return String(state.filters[key] || '').trim();
+  });
+  let rows = items.filter(function (item) {
+    return filters.every(function (key) {
+      return gridFilterMatch(valueOf(item, key), state.filters[key]);
+    });
+  });
+  if (state.sortKey) {
+    const dir = state.sortDir === 'desc' ? -1 : 1;
+    rows = rows.slice().sort(function (a, b) {
+      const cmp = gridCompare(valueOf(a, state.sortKey), valueOf(b, state.sortKey));
+      return cmp ? cmp * dir : 0;
+    });
+  }
+  return rows;
+}
+
+function gridSortHead(name, key, label, width) {
+  const state = gridState(name);
+  const active = state.sortKey === key;
+  const mark = active ? (state.sortDir === 'asc' ? '↑' : '↓') : '↕';
+  return '<th' + (width ? ' style="width:' + width + '"' : '') + '>' +
+    '<button type="button" class="grid-sort' + (active ? ' on' : '') + '" data-grid-sort="' + name +
+    '" data-grid-key="' + key + '"><span>' + label + '</span><i>' + mark + '</i></button></th>';
+}
+
+function gridFilterHead(name, key, placeholder, width) {
+  const state = gridState(name);
+  return '<th' + (width ? ' style="width:' + width + '"' : '') + ' class="grid-filter-cell">' +
+    '<input type="text" class="grid-filter" data-grid-filter="' + name + '" data-grid-key="' + key +
+    '" value="' + esc(state.filters[key] || '') + '" placeholder="' + esc(placeholder || '') + '"></th>';
+}
+
+function essayGridValue(e, b, key) {
+  const r = hasResult(e) ? eff(e) : null;
+  const idt = e.identity || {};
+  if (key === 'no') return e.no;
+  if (key === 'name') return idt.name || '';
+  if (key === 'className') return idt.className || '';
+  if (key === 'seatNo') return idt.seatNo || '';
+  if (key === 'score') return r && r.score !== undefined ? r.score : '';
+  if (key === 'tier') return r && r.tier ? r.tier : '';
+  if (key === 'status') {
+    if (e.reviewed) return '已复核';
+    if (e.status === 'error') return '批改失败';
+    if (e.status === 'grading') return '批改中';
+    if (e.status === 'pending') return '未批改';
+    return r ? 'AI 初评' : '未批改';
+  }
+  return '';
+}
+
+function applyEssayGrid(items, name, b) {
+  return applyGrid(items, name, function (e, key) {
+    return essayGridValue(e, b, key);
+  });
+}
+
+function rerenderGrid(name) {
+  if (name === 'wb') renderEssays();
+  else if (name === 'roster') renderRoster(S.recordData || S.current);
+  else if (name === 'students' || name === 'unnamed') renderStudentList();
+  else if (name === 'history' && S.stuDetailId) renderStudentDetail(S.stuDetailId);
+}
+
+document.addEventListener('click', function (ev) {
+  const btn = ev.target.closest('[data-grid-sort]');
+  if (!btn) return;
+  const name = btn.getAttribute('data-grid-sort');
+  const key = btn.getAttribute('data-grid-key');
+  const state = gridState(name);
+  if (state.sortKey === key) state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
+  else { state.sortKey = key; state.sortDir = 'asc'; }
+  rerenderGrid(name);
+});
+
+document.addEventListener('change', function (ev) {
+  const el = ev.target.closest('[data-grid-filter]');
+  if (!el) return;
+  const name = el.getAttribute('data-grid-filter');
+  const key = el.getAttribute('data-grid-key');
+  gridState(name).filters[key] = el.value.trim();
+  rerenderGrid(name);
+  const next = document.querySelector('[data-grid-filter="' + name + '"][data-grid-key="' + key + '"]');
+  if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
+});
+
+document.addEventListener('keydown', function (ev) {
+  const el = ev.target.closest('[data-grid-filter]');
+  if (!el || ev.key !== 'Enter') return;
+  ev.preventDefault();
+  el.blur();
+});
+
+let noticeTimer = 0;
+function showAppNotice(text) {
+  const el = document.getElementById('appNotice');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.add('on');
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(function () { el.classList.remove('on'); }, 1400);
+}
+
+function recordHistory(entry) {
+  const now = Date.now();
+  const top = S.undoStack[S.undoStack.length - 1];
+  if (top && entry.key && top.key === entry.key && now - top.at < 3000) {
+    top.redo = entry.redo;
+    top.at = now;
+  } else {
+    S.undoStack.push(Object.assign({ at: now }, entry));
+    if (S.undoStack.length > 100) S.undoStack.shift();
+  }
+  S.redoStack = [];
+  showAppNotice('已自动保存');
+}
+
+function isEditableTarget(el) {
+  return !!(el && el.closest && el.closest('input, textarea, select, [contenteditable="true"]'));
+}
+
+async function replayHistory(direction) {
+  const from = direction === 'undo' ? S.undoStack : S.redoStack;
+  const to = direction === 'undo' ? S.redoStack : S.undoStack;
+  const entry = from.pop();
+  if (!entry) {
+    showAppNotice(direction === 'undo' ? '没有可撤回的修改' : '没有可恢复的修改');
+    return;
+  }
+  try {
+    await (direction === 'undo' ? entry.undo : entry.redo)();
+    to.push(entry);
+    showAppNotice(direction === 'undo' ? '已撤回' : '已恢复');
+  } catch (err) {
+    from.push(entry);
+    alert((direction === 'undo' ? '撤回失败：' : '恢复失败：') + (err && err.message ? err.message : err));
+  }
+}
+
+document.addEventListener('keydown', function (ev) {
+  if (!(ev.metaKey || ev.ctrlKey) || ev.altKey) return;
+  const key = String(ev.key || '').toLowerCase();
+  const redo = ev.shiftKey || key === 'y';
+  if (key !== 'z' && key !== 'y') return;
+  if (isEditableTarget(ev.target)) return;
+  ev.preventDefault();
+  replayHistory(redo ? 'redo' : 'undo');
+});
+
 /* 图片压缩：降低传输体积，同时保留足够手写辨识度 */
 function compress(file, maxSide, quality) {
   maxSide = maxSide || 1800;
@@ -288,11 +468,8 @@ function identityShot(file) {
    ================================================================== */
 function syncPageContext(button) {
   const title = button.getAttribute('data-title') || button.textContent.trim();
-  const desc = button.getAttribute('data-desc') || '';
   const titleEl = document.getElementById('pageTitle');
-  const descEl = document.getElementById('pageDesc');
   if (titleEl) titleEl.textContent = title;
-  if (descEl) descEl.textContent = desc;
 }
 
 function closeMobileNav() {
@@ -454,7 +631,6 @@ function openBatchForm(mode) {
     S.batchEditId = S.current.id;
     document.getElementById('nbCardTitle').textContent = '修改批次信息';
     document.getElementById('nbDot').textContent = '改';
-    document.getElementById('nbCardSub').textContent = '改题目 / 默认班级 / 要点都不会影响已批改的结果';
     document.getElementById('nbTitle').value = S.current.title || '';
     document.getElementById('nbClass').value = S.current.className || '';
     document.getElementById('nbWord').value = S.current.wordLimit || '';
@@ -465,7 +641,6 @@ function openBatchForm(mode) {
     S.batchEditId = null;
     document.getElementById('nbCardTitle').textContent = '新建批改批次';
     document.getElementById('nbDot').textContent = '新';
-    document.getElementById('nbCardSub').textContent = '题目与要点越准确，漏点判定越准';
     document.getElementById('nbTitle').value = '';
     document.getElementById('nbClass').value = '';
     document.getElementById('nbWord').value = '';
@@ -694,7 +869,7 @@ function renderWorkbench() {
   if (!b) {
     sub.textContent = '';
     info.innerHTML = '<div class="empty"><div class="ic">' + icon('list', 34) +
-      '</div>还没有批改批次<br>点右上角「＋ 新建批次」，填好作文题目和 3 个核心要点再上传照片</div>';
+      '</div>还没有批改批次</div>';
     up.style.display = 'none';
     document.getElementById('essayList').innerHTML = '';
     document.getElementById('resSub').textContent = '';
@@ -706,9 +881,9 @@ function renderWorkbench() {
   const rev = b.essays.filter((e) => e.reviewed).length;
   const pts = (b.points || []).length
     ? b.points.map((p, i) => (i + 1) + '. ' + esc(p)).join('　')
-    : '未填写（漏点判定会不准，建议补上）';
+    : '未填写';
   sub.textContent = '创建于 ' + fmtDate(b.createdAt);
-  info.innerHTML = '<div class="tip" style="margin-top:14px">' +
+  info.innerHTML = '<div class="batch-summary">' +
     '<b>题目：</b>' + esc(b.title) +
     (b.className ? '　　<b>批次默认班级：</b>' + esc(b.className) : '') +
     '<br><b>核心要点：</b>' + pts +
@@ -716,10 +891,7 @@ function renderWorkbench() {
     (function () {
       // 班级以每篇卷面识别为准，认不出的到登分表一键补
       const blankCls = b.essays.filter((e) => !String((e.identity || {}).className || '').trim()).length;
-      return blankCls
-        ? '<br><b>班级：</b>按每篇卷面识别记，其中 ' + blankCls +
-          ' 篇还没识别到 —— 到「记录与统计 → 登分表」用「一键填写班级」批量补'
-        : '';
+      return blankCls ? '<br><b>未填班级：</b>' + blankCls + ' 篇' : '';
     })() +
     '</div>';
 
@@ -739,14 +911,14 @@ function renderQueue() {
   const g = document.getElementById('qgrid');
   g.innerHTML = S.queue.map(function (it, i) {
     return '<div class="qitem"><img src="' + it.dataUrl + '" alt="">' +
-      '<button class="x" data-qi="' + i + '" title="移除">×</button>' +
+      '<button class="x" data-qi="' + i + '" aria-label="移除">×</button>' +
       '<div class="cap"><span>' + esc(String(it.name || '').slice(0, 12)) + '</span><span>' + (it.w || '') + 'px</span></div></div>';
   }).join('');
   const n = S.queue.length;
   document.getElementById('btnGrade').disabled = n === 0 || S.grading;
   document.getElementById('btnClearQueue').disabled = n === 0 || S.grading;
   document.getElementById('gradeHint').textContent = n
-    ? '共 ' + n + ' 张待批改，编号将从第 ' + nextEssayNo(S.current) + ' 号开始'
+    ? n + ' 张待批改'
     : '';
 }
 
@@ -924,9 +1096,7 @@ function renderEssayTools(b) {
     h.push('<button data-filter="' + it[0] + '"' + (S.essayFilter === it[0] ? ' class="on"' : '') + '>' +
       it[1] + '<i>' + counts[it[0]] + '</i></button>');
   });
-  h.push('</div><span class="hint">筛选只改这张列表显示哪几篇；' +
-    '上面的重批、生成范文、导出按钮始终作用于整批 ' + b.essays.length + ' 篇。' +
-    '「待复核」＝已有 AI 结果、你还没拍板的篇目；「有雷同」只算红线牵扯的篇目。</span></div>');
+  h.push('</div>');
   box.innerHTML = h.join('');
 }
 
@@ -950,16 +1120,14 @@ function wbDetailRow(e) {
   if (isEdit) {
     inner = reviewForm(e, r || {});
   } else if (e.status === 'error') {
-    inner = '<div class="err"><b>批改失败：</b>' + esc(e.aiError || '未知错误') +
-      '<div style="margin-top:6px">点下方「重新批改」可再试一次。</div></div>' +
+    inner = '<div class="err"><b>批改失败：</b>' + esc(e.aiError || '未知错误') + '</div>' +
       (e.aiRaw ? '<div class="blk"><h5>模型返回原文</h5><div class="ta mono">' + esc(e.aiRaw) + '</div></div>' : '');
   } else if (e.status === 'pending') {
-    inner = '<div class="note">这篇还没有批改。点下方「立即批改」开始。</div>';
+    inner = '<div class="note">未批改</div>';
   } else if (e.status === 'grading') {
-    inner = '<div class="note">正在批改中，请稍候…</div>';
+    inner = '<div class="note">批改中…</div>';
   } else if (isEmptyResult(e.ai)) {
-    inner = '<div class="err"><b>这篇的批改结果是空的，不能当成绩用。</b>' +
-      '<div style="margin-top:6px">模型这次没有返回任何识别文本或评语（属于偶发故障），不是学生真的得 0 分。点下方「重新批改」即可。</div></div>';
+    inner = '<div class="err"><b>批改结果为空，请重新批改。</b></div>';
   } else {
     inner = rosterDetailInner(e, r);
     const meText = modelEssayOf(e);
@@ -984,8 +1152,7 @@ function wbDetailRow(e) {
   // 操作按钮（data-act 与原卡片一致，走同一个分发）
   let btns = '<div class="btn-row" style="margin-top:14px">';
   if (isEdit) {
-    btns += '<button class="btn" data-act="save" data-id="' + e.id + '">保存复核结果</button>' +
-      '<button class="btn ghost" data-act="cancel" data-id="' + e.id + '">取消</button>' +
+    btns += '<button class="btn ghost" data-act="cancel" data-id="' + e.id + '">关闭</button>' +
       '<button class="btn ghost" data-act="restore" data-id="' + e.id + '">撤回为 AI 原评</button>';
   } else {
     if (e.status === 'done') btns += '<button class="btn" data-act="review" data-id="' + e.id + '">教师复核 / 修改</button>';
@@ -1042,19 +1209,34 @@ function renderEssays() {
 
   renderEssayTools(b);
   const red = dupRedEssayIds();
-  const shown = b.essays.filter((e) => essayMatch(e, S.essayFilter, red));
+  const shown = applyEssayGrid(b.essays.filter((e) => essayMatch(e, S.essayFilter, red)), 'wb', b);
   if (!shown.length) {
     box.innerHTML = '<div class="empty"><div class="ic">' + icon('box', 34) +
-      '</div>按当前筛选条件没有可显示的篇目<br>点上面的「全部」看整批</div>';
+      '</div>没有匹配的篇目</div>';
     return;
   }
   // 与登分表同款的表格：勾选 + 一键填写班级 + 点行展开
   const ck = S.ck || (S.ck = new Set());
   const open = S.rowOpen || (S.rowOpen = new Set());
-  const head = ['编号', '姓名', '班级', '考号', '得分', '档次', '状态', '原卷'];
   let html = clsBarHtml('wb') + '<div class="tbl-wrap"><table id="wbTable">' +
-    '<thead><tr><th style="width:26px"><input type="checkbox" id="wbckHead" title="全选 / 全不选"></th>' +
-    head.map((h) => '<th>' + h + '</th>').join('') + '<th style="width:30px"></th></tr></thead><tbody>';
+    '<thead><tr><th style="width:26px"><input type="checkbox" id="wbckHead"></th>' +
+    gridSortHead('wb', 'no', '编号') +
+    gridSortHead('wb', 'name', '姓名') +
+    gridSortHead('wb', 'className', '班级') +
+    gridSortHead('wb', 'seatNo', '考号') +
+    gridSortHead('wb', 'score', '得分') +
+    gridSortHead('wb', 'tier', '档次') +
+    gridSortHead('wb', 'status', '状态') +
+    '<th>原卷</th><th style="width:30px"></th></tr>' +
+    '<tr class="grid-filter-row"><th></th>' +
+    gridFilterHead('wb', 'no', '编号') +
+    gridFilterHead('wb', 'name', '姓名') +
+    gridFilterHead('wb', 'className', '班级') +
+    gridFilterHead('wb', 'seatNo', '考号') +
+    gridFilterHead('wb', 'score', '得分') +
+    gridFilterHead('wb', 'tier', '档次') +
+    gridFilterHead('wb', 'status', '状态') +
+    '<th></th><th></th></tr></thead><tbody>';
   shown.forEach(function (e) {
     // 雷同 / 抄袭小角标挂在状态列（原卡片头部 essayMarks 的信息挪到这里）
     let marks = '';
@@ -1068,7 +1250,7 @@ function renderEssays() {
   box.innerHTML = html;
   fillClassBar('wb', b);
   const hc = document.getElementById('wbckHead');
-  if (hc) hc.checked = b.essays.length > 0 && shown.every((e) => ck.has(String(e.id)));
+  if (hc) hc.checked = shown.length > 0 && shown.every((e) => ck.has(String(e.id)));
 }
 
 /* ==================================================================
@@ -1130,8 +1312,7 @@ function dupBadgeFor(e) {
     const no = p.a.id === e.id ? p.b.no : p.a.no;
     if (others.indexOf(no) === -1) others.push(no);
   });
-  return '<span class="badge mini mini-dup" data-dupact="open" data-no="' + e.no +
-    '" title="与 ' + esc(others.join('、')) + ' 号有 ' + mine.length + ' 对红线重合，点击查看原文对照">' +
+  return '<span class="badge mini mini-dup" data-dupact="open" data-no="' + e.no + '">' +
     icon('warn', 11) + '雷 ' + mine.length + ' 对</span>';
 }
 
@@ -1223,17 +1404,13 @@ function renderDupOverlay() {
     '<span class="dupmeta num" role="status" aria-live="polite">扫描 ' + ds.scanned + ' 篇有效原文，红线 ' +
     red.length + ' 对，黄线 ' + yellow.length + ' 对，涉及 ' + touched + ' 篇，用时 ' + (ds.ms || 0) + ' 毫秒' +
     (ds.at ? '，扫描于 ' + fmtDate(ds.at) : '') + '</span></div>');
-  h.push('<div class="hint">原文来自批改时的识别结果，<b>不调用模型、不花钱</b>。' +
-    '红线＝连续重合 ≥12 词、且全班只有极少数篇目也这么写；黄线＝重合 8 词以上，' +
-    '也可能只是背了同一套句型。判学生传抄前，点开两张原图对照字迹。</div>');
   // 扫完之后又传了新照片 / 新批了作文，这份结果就不全了，提醒重扫一次
   if (ds.essays && b.essays.length !== ds.essays) {
-    h.push('<div class="note">这个批次的作文数量在上次扫描后变了（当时 ' + ds.essays +
-      ' 篇，现在 ' + b.essays.length + ' 篇），点「重新扫描」才是最新的。</div>');
+    h.push('<div class="note">作文数量已变化：' + ds.essays + ' → ' + b.essays.length + ' 篇</div>');
   }
 
   if (ds.scanned < 2) {
-    h.push('<div class="tip">' + esc(ds.note || '这个批次可比对的原文不足 2 篇。') + '</div>');
+    h.push('<div class="tip">可比对原文不足 2 篇</div>');
     box.innerHTML = h.join('');
     return;
   }
@@ -1252,12 +1429,11 @@ function renderDupOverlay() {
 
   h.push('<div class="duplist">' + (red.length
     ? red.map(dupPairHtml).join('')
-    : '<div class="tip">这一批没有红线对子。' + (yellow.length
-      ? '黄线 ' + yellow.length + ' 对可能只是同模板，需要时点下面的按钮展开。' : '') + '</div>') + '</div>');
+    : '<div class="tip">没有红线对子</div>') + '</div>');
 
   if (yellow.length) {
     h.push('<button class="dupmore" data-dupact="yellow">' + icon('chev', 14) +
-      ' 黄线 ' + yellow.length + ' 对（同模板或短句巧合，可能只是都背了同一套句型）· ' +
+      ' 黄线 ' + yellow.length + ' 对 · ' +
       (S.dupYellow ? '收起' : '展开') + '</button>');
     h.push('<div class="duplist"' + (S.dupYellow ? '' : ' hidden') + '>' +
       yellow.map(dupPairHtml).join('') + '</div>');
@@ -1265,7 +1441,7 @@ function renderDupOverlay() {
 
   if (dead.length) {
     h.push('<div class="dupdismissed"><button class="dupmore" data-dupact="dead">' + icon('chev', 14) +
-      ' 已标记误报 ' + dead.length + ' 对，不影响上面的结论 · ' + (S.dupDead ? '收起' : '展开') + '</button>' +
+      ' 已标记误报 ' + dead.length + ' 对 · ' + (S.dupDead ? '收起' : '展开') + '</button>' +
       '<div class="dupdead"' + (S.dupDead ? '' : ' hidden') + '>' +
       dead.map(dupPairHtml).join('') + '</div></div>');
   }
@@ -1580,7 +1756,7 @@ function essayMarks(e, r, sc) {
   const pl = plagiarismBadge(e.ai && e.ai.plagiarism);
   if (pl) marks.push(pl);
   if (sc !== null && scoreGap(r) !== 0 && marks.length < 2) {
-    marks.push('<span class="badge mini mini-gap" title="四维之和与最终得分对不上，详见卡片里的「得分口径待核对」">' +
+    marks.push('<span class="badge mini mini-gap">' +
       icon('warn', 11) + '得分待核</span>');
   }
   return marks.join('');
@@ -1610,17 +1786,14 @@ function essayCard(e) {
   let body = '<div class="body">';
 
   if (e.status === 'error') {
-    body += '<div class="err"><b>批改失败：</b>' + esc(e.aiError || '未知错误') +
-      '<div style="margin-top:6px">点下方「重新批改」可再试一次。</div></div>';
+    body += '<div class="err"><b>批改失败：</b>' + esc(e.aiError || '未知错误') + '</div>';
     if (e.aiRaw) body += '<div class="blk"><h5>模型返回原文</h5><div class="ta mono">' + esc(e.aiRaw) + '</div></div>';
   } else if (e.status === 'pending') {
-    body += '<div class="note">这篇还没有批改。点下方「立即批改」开始。</div>';
+    body += '<div class="note">未批改</div>';
   } else if (e.status === 'grading') {
-    body += '<div class="note">正在批改中，请稍候…</div>';
+    body += '<div class="note">批改中…</div>';
   } else if (isEmptyResult(e.ai)) {
-    body += '<div class="err"><b>这篇的批改结果是空的，不能当成绩用。</b>' +
-      '<div style="margin-top:6px">模型这次没有返回任何识别文本或评语（属于偶发故障），不是学生真的得 0 分。' +
-      '点下方「重新批改」即可，或点上方「重批未成功的作文」一次性补完。</div></div>';
+    body += '<div class="err"><b>批改结果为空，请重新批改。</b></div>';
   }
 
   // 卷面学生信息与作文标识（仅教师内部核对用）
@@ -1708,8 +1881,7 @@ function essayCard(e) {
 
   body += '<div class="btn-row" style="margin-top:16px">';
   if (isEdit) {
-    body += '<button class="btn" data-act="save" data-id="' + e.id + '">保存复核结果</button>';
-    body += '<button class="btn ghost" data-act="cancel" data-id="' + e.id + '">取消</button>';
+    body += '<button class="btn ghost" data-act="cancel" data-id="' + e.id + '">关闭</button>';
     body += '<button class="btn ghost" data-act="restore" data-id="' + e.id + '">撤回为 AI 原评</button>';
   } else {
     if (e.status === 'done') body += '<button class="btn" data-act="review" data-id="' + e.id + '">教师复核 / 修改</button>';
@@ -1745,10 +1917,10 @@ function errorsBlock(errors) {
 function plagiarismBadge(pl) {
   if (!pl || !pl.verdict || pl.verdict === 'clean') return '';
   if (pl.verdict === 'copied') {
-    return '<span class="badge mini mini-copy" title="AI 认定有整段抄袭，详见卡片里的「抄袭判定」">' +
+    return '<span class="badge mini mini-copy">' +
       icon('warn', 11) + '判定抄袭</span>';
   }
-  return '<span class="badge mini mini-copy" title="AI 觉得像抄的，需要点开原图人工核对">' +
+  return '<span class="badge mini mini-copy">' +
     icon('warn', 11) + '疑似抄袭</span>';
 }
 function plagiarismBlock(pl) {
@@ -1761,7 +1933,6 @@ function plagiarismBlock(pl) {
   if (pl.note) parts.push(esc(pl.note));
   h += parts.join('　·　');
   h += '</div>';
-  if (!copied) h += '<div class="hint">AI 不能百分百确定，请点开原图人工核对后，再决定是否按抄袭处理。</div>';
   return h + '</div>';
 }
 
@@ -1786,7 +1957,7 @@ function identitySourceText(idt) {
 function nameCandidatesBlock(e) {
   const cands = e.nameCandidates || [];
   if (!cands.length) return '';
-  return '<div class="hint" style="margin-top:8px">候选姓名（点一下就填进上面的姓名框）：' +
+  return '<div class="candidate-line">候选姓名：' +
     cands.map(function (c) {
       const tag = c.from === 'roster' ? (c.seatNo ? esc(c.seatNo) + ' 号 · ' : '') + '名单' : '卷面认出';
       return '<button class="btn sm ghost" style="margin:4px 6px 0 0" data-act="pickname" data-id="' + e.id +
@@ -1795,38 +1966,22 @@ function nameCandidatesBlock(e) {
     }).join('') + '</div>';
 }
 
-/* 上一次「识别姓名」的结果说明 */
-function idScanHint(e) {
-  const sc = e.idScan;
-  if (!sc) return '';
-  const finalName = String((e.identity || {}).name || '').trim();
-  const parts = [];
-  // 名单核定的姓名和模型认出来的字不一样时，把模型原话也摆出来，老师一眼知道差在哪
-  if (sc.read && sc.read.name && sc.read.name !== finalName) parts.push('模型认成「' + sc.read.name + '」');
-  if (sc.note) parts.push(sc.note);
-  if (sc.evidence) parts.push('模型说明：' + sc.evidence);
-  if (!parts.length) return '';
-  return '<div class="hint" style="margin-top:6px;color:var(--ink3)">' + esc(parts.join('　·　')) + '</div>';
-}
-
 /* 卷面学生信息 + 作文标识。识别不到就留空交给老师补，不猜。 */
 function identityBlock(e) {
   const idt = e.identity || {};
   const idf = e.identifier || {};
   const src = identitySourceText(idt);
-  let h = '<div class="blk"><h5>学生信息与作文标识　<span class="nt" style="font-weight:400">（仅内部登分核对，不进学生报告）</span></h5>';
+  let h = '<div class="blk"><h5>学生信息与作文标识</h5>';
   h += '<div class="row">' +
     '<div><label class="lb">姓名</label><input type="text" id="idn-' + e.id + '" value="' + esc(idt.name || '') + '" placeholder="卷面未写，可手填"></div>' +
     '<div><label class="lb">班级</label><input type="text" id="idc-' + e.id + '" value="' + esc(idt.className || '') + '" placeholder="—"></div>' +
     '<div><label class="lb">考号 / 学号</label><input type="text" id="ids-' + e.id + '" value="' + esc(idt.seatNo || '') + '" placeholder="—"></div>' +
     '<div style="flex:0 0 auto;min-width:0;display:flex;align-items:flex-end;gap:6px">' +
-      '<button class="btn sm ghost" data-act="saveid" data-id="' + e.id + '">保存</button>' +
-      '<button class="btn sm ghost" data-act="scanid" data-id="' + e.id + '" title="单独把卷首放大再认一次，并用班级名单核对">识别姓名</button>' +
+      '<button class="btn sm ghost" data-act="scanid" data-id="' + e.id + '">识别姓名</button>' +
     '</div>' +
     '</div>';
-  h += '<div class="hint">当前来源：' + src + '　·　这些信息只存本机，导出学生报告时不带姓名</div>';
+  h += '<div class="identity-source">来源：' + src + '</div>';
   h += nameCandidatesBlock(e);
-  h += idScanHint(e);
   if (idf.title || idf.firstSentence) {
     h += '<div style="margin-top:10px;padding:10px 12px;background:var(--sunken);border:1px solid var(--line);border-radius:10px;font-size:13px">' +
       (idf.title ? '<div><b>自写标题：</b>' + esc(idf.title) + '</div>' : '<div><b>自写标题：</b>未写标题</div>') +
@@ -1845,14 +2000,13 @@ function reviewSumHint(r) {
   const sc = Number(r && r.score) || 0;
   if (sum === sc) return '四维合计 ' + sum + ' 分 ＝ 最终得分 ' + sc + ' 分 ✓';
   return '⚠ 四维合计 ' + sum + ' 分，最终得分 ' + sc + ' 分，差 ' +
-    Math.abs(sc - sum) + ' 分。两者相等才不会有争议。';
+    Math.abs(sc - sum) + ' 分';
 }
 
 function reviewForm(e, r) {
   const d = r.dimensions || {};
   const tiers = ['一档（优秀）', '二档（良好）', '三档（合格）', '四档（较差）', '五档（极差）'];
-  return '<div class="tip">正在复核 <b>' + e.no + ' 号</b>。改完点「保存复核结果」，这份成绩就以此为准（导出也用它）。</div>' +
-    '<div class="row" style="margin-top:14px">' +
+  return '<div class="row">' +
     '<div><label class="lb">最终得分 / 25</label><input type="number" id="rv-score-' + e.id + '" min="0" max="25" step="1" value="' + (r.score || 0) + '"></div>' +
     '<div><label class="lb">档次</label><select id="rv-tier-' + e.id + '">' +
     tiers.map((t) => '<option' + (t === r.tier ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>' +
@@ -1864,17 +2018,17 @@ function reviewForm(e, r) {
     '<div><label class="lb">书写 /2</label><input type="number" id="rv-h-' + e.id + '" min="0" max="2" step="0.5" value="' + (d.handwriting || 0) + '"></div>' +
     '</div>' +
     '<div class="hint" id="rvsum-' + e.id + '">' + reviewSumHint(r) + '</div>' +
-    '<div class="field" style="margin-top:12px"><label class="lb">硬性扣分 <small>每行一条</small></label>' +
+    '<div class="field" style="margin-top:12px"><label class="lb">硬性扣分</label>' +
     '<textarea id="rv-ded-' + e.id + '">' + esc((r.deductions || []).join('\n')) + '</textarea></div>' +
-    '<div class="field"><label class="lb">核心问题 <small>每行一条</small></label>' +
+    '<div class="field"><label class="lb">核心问题</label>' +
     '<textarea id="rv-p-' + e.id + '">' + esc((r.problems || []).join('\n')) + '</textarea></div>' +
-    '<div class="field"><label class="lb">改进建议 <small>每行一条</small></label>' +
+    '<div class="field"><label class="lb">改进建议</label>' +
     '<textarea id="rv-sg-' + e.id + '">' + esc((r.suggestions || []).join('\n')) + '</textarea></div>' +
     '<div class="field"><label class="lb">综合评语</label>' +
     '<textarea id="rv-cm-' + e.id + '">' + esc(r.comment || '') + '</textarea></div>' +
-    '<div class="field"><label class="lb">教师备注 <small>仅内部，不进学生报告</small></label>' +
+    '<div class="field"><label class="lb">教师备注</label>' +
     '<textarea id="rv-tn-' + e.id + '">' + esc(r.teacherNote || '') + '</textarea></div>' +
-    '<div class="field"><label class="lb">适配水平优化范文 <small>可编辑；留空时报告用「生成范文」的结果（如有）</small></label>' +
+    '<div class="field"><label class="lb">适配水平优化范文</label>' +
     '<textarea id="rv-me-' + e.id + '">' + esc(modelEssayOf(e) || '') + '</textarea></div>';
 }
 
@@ -1897,8 +2051,8 @@ function openReviewDrawer(id) {
     body.innerHTML = identityBlock(e) + reviewForm(e, r);
   }
   if (foot) {
-    foot.innerHTML = '<button class="btn" data-act="save" data-id="' + e.id + '">保存复核结果</button>' +
-      '<button class="btn ghost" data-act="cancel" data-id="' + e.id + '">取消</button>' +
+    foot.innerHTML = '<span class="autosave-state" id="reviewAutosaveState">已自动保存</span>' +
+      '<button class="btn ghost" data-act="cancel" data-id="' + e.id + '">关闭</button>' +
       '<button class="btn ghost" data-act="restore" data-id="' + e.id + '">撤回为 AI 原评</button>';
   }
   if (drawer) {
@@ -1933,6 +2087,88 @@ document.getElementById('essayTools').addEventListener('click', function (ev) {
   S.essayFilter = btn.getAttribute('data-filter');
   renderEssays();
 });
+
+function cloneReview(review) {
+  return review ? JSON.parse(JSON.stringify(review)) : null;
+}
+
+function collectReviewFromForm(essay) {
+  const id = essay.id;
+  const g = function (prefix) { return document.getElementById(prefix + '-' + id); };
+  if (!g('rv-score')) return null;
+  return {
+    score: Number(g('rv-score').value) || 0,
+    tier: g('rv-tier').value,
+    dimensions: {
+      content: Number(g('rv-c').value) || 0,
+      language: Number(g('rv-l').value) || 0,
+      structure: Number(g('rv-s').value) || 0,
+      handwriting: Number(g('rv-h').value) || 0
+    },
+    wordCount: (essay.ai && essay.ai.wordCount) || 0,
+    deductions: splitLines(g('rv-ded').value),
+    problems: splitLines(g('rv-p').value),
+    suggestions: splitLines(g('rv-sg').value),
+    comment: g('rv-cm').value.trim(),
+    teacherNote: g('rv-tn').value.trim(),
+    modelEssay: g('rv-me') ? g('rv-me').value.trim() : modelEssayOf(essay),
+    pointsDetail: (essay.ai && essay.ai.pointsDetail) || [],
+    transcription: (essay.ai && essay.ai.transcription) || '',
+    confirmed: true,
+    reviewedAt: new Date().toISOString()
+  };
+}
+
+async function applyReviewValues(batchId, essayId, review, rerenderDrawer) {
+  const res = await api('/api/review', { batchId: batchId, essayId: essayId, review: review });
+  if (!res.ok) throw new Error(res.error || '保存失败');
+  const apply = function (batch) {
+    if (!batch) return;
+    const i = batch.essays.findIndex(function (x) { return x.id === essayId; });
+    if (i > -1) batch.essays[i] = res.essay;
+  };
+  apply(S.current);
+  apply(S.recordData);
+  if (S.current && S.current.id === batchId) renderEssays();
+  if (S.recordData && S.recordData.id === batchId) renderRoster(S.recordData);
+  await refreshSummaries();
+  if (rerenderDrawer && document.getElementById('reviewDrawer').classList.contains('on')) {
+    openReviewDrawer(essayId);
+  }
+  return res;
+}
+
+async function saveReviewAutosave(essayId) {
+  const b = S.current;
+  const e = b && b.essays.find(function (x) { return x.id === essayId; });
+  if (!b || !e) return;
+  const after = collectReviewFromForm(e);
+  if (!after) return;
+  const before = cloneReview(e.review);
+  if (JSON.stringify(before) === JSON.stringify(after)) return;
+  const status = document.getElementById('reviewAutosaveState');
+  if (status) status.textContent = '保存中…';
+  try {
+    await applyReviewValues(b.id, essayId, after, false);
+    recordHistory({
+      key: 'review:' + b.id + ':' + essayId,
+      undo: function () { return applyReviewValues(b.id, essayId, before, true); },
+      redo: function () { return applyReviewValues(b.id, essayId, after, true); }
+    });
+    const nextStatus = document.getElementById('reviewAutosaveState');
+    if (nextStatus) nextStatus.textContent = '已自动保存';
+  } catch (err) {
+    if (status) status.textContent = '保存失败';
+    alert('保存失败：' + err.message);
+  }
+}
+
+function scheduleReviewAutosave(essayId) {
+  clearTimeout(S.reviewSaveTimer);
+  const status = document.getElementById('reviewAutosaveState');
+  if (status) status.textContent = '等待保存…';
+  S.reviewSaveTimer = setTimeout(function () { saveReviewAutosave(essayId); }, 550);
+}
 
 async function handleEssayAction(ev) {
   // 卡片上的「雷」标记走雷同浮层那一套动作，别被下面的卡片展开逻辑吃掉
@@ -2017,7 +2253,6 @@ async function handleEssayAction(ev) {
 
   if (act === 'saveid') {
     await saveIdentityFromCard(id);
-    closeReviewDrawer();
     return;
   }
 
@@ -2027,7 +2262,6 @@ async function handleEssayAction(ev) {
     const el = document.getElementById('idn-' + id);
     if (el) el.value = nm;
     await saveIdentityFromCard(id);
-    closeReviewDrawer();
     return;
   }
 
@@ -2180,26 +2414,61 @@ function openImg(e) {
   document.getElementById('modal').classList.add('on');
 }
 
+function normalizedIdentity(identity) {
+  const src = identity || {};
+  return {
+    name: String(src.name || '').trim(),
+    className: String(src.className || '').trim(),
+    seatNo: String(src.seatNo || '').trim()
+  };
+}
+
+async function applyIdentityValues(batchId, essayId, identity) {
+  const res = await api('/api/identity', { batchId: batchId, essayId: essayId, identity: normalizedIdentity(identity) });
+  if (!res.ok) throw new Error(res.error || '保存失败');
+  const apply = function (batch) {
+    if (!batch) return;
+    const i = batch.essays.findIndex(function (x) { return x.id === essayId; });
+    if (i > -1) batch.essays[i] = res.essay;
+  };
+  apply(S.current);
+  apply(S.recordData);
+  if (S.current && S.current.id === batchId) renderEssays();
+  if (S.recordData && S.recordData.id === batchId) renderRoster(S.recordData);
+  await refreshSummaries();
+  if (document.getElementById('view-archive').classList.contains('on')) await renderArchive();
+  return res;
+}
+
+function recordIdentityHistory(batchId, essayId, before, after) {
+  const oldValue = normalizedIdentity(before);
+  const newValue = normalizedIdentity(after);
+  recordHistory({
+    key: 'identity:' + batchId + ':' + essayId,
+    undo: function () { return applyIdentityValues(batchId, essayId, oldValue); },
+    redo: function () { return applyIdentityValues(batchId, essayId, newValue); }
+  });
+}
+
 /* 保存结果卡里的学生信息（姓名 / 班级 / 考号）：手工填和「点候选姓名」都走这里 */
 async function saveIdentityFromCard(essayId) {
   const gv = (p) => { const el = document.getElementById(p + '-' + essayId); return el ? el.value.trim() : ''; };
   const batchId = (S.current && S.current.id) || S.recordBatch;
   if (!batchId) return;
-  const res = await api('/api/identity', {
-    batchId: batchId,
-    essayId: essayId,
-    identity: { name: gv('idn'), className: gv('idc'), seatNo: gv('ids') }
-  });
-  if (!res.ok) { alert('保存失败：' + res.error); return; }
-  const apply = function (batch) {
-    if (!batch) return;
-    const i = batch.essays.findIndex((x) => x.id === essayId);
-    if (i > -1) batch.essays[i] = res.essay;
-  };
-  apply(S.current);
-  apply(S.recordData);
-  renderEssays();
-  if (S.recordData) renderRecords();
+  const batch = (S.current && S.current.id === batchId) ? S.current : S.recordData;
+  const essay = batch && batch.essays.find(function (x) { return x.id === essayId; });
+  const before = essay && essay.identity || {};
+  const after = { name: gv('idn'), className: gv('idc'), seatNo: gv('ids') };
+  try {
+    await applyIdentityValues(batchId, essayId, after);
+    if (normalizedIdentity(before).name !== normalizedIdentity(after).name ||
+        normalizedIdentity(before).className !== normalizedIdentity(after).className ||
+        normalizedIdentity(before).seatNo !== normalizedIdentity(after).seatNo) {
+      recordIdentityHistory(batchId, essayId, before, after);
+    }
+  } catch (err) {
+    alert('保存失败：' + err.message);
+  }
 }
 
 document.getElementById('modalClose').addEventListener('click', function () {
@@ -2219,7 +2488,7 @@ document.getElementById('essayList').addEventListener('input', function (ev) {
   box.style.color = sum === sc ? '' : 'var(--warn)';
   box.textContent = sum === sc
     ? '四维合计 ' + sum + ' 分 ＝ 最终得分 ' + sc + ' 分 ✓'
-    : '⚠ 四维合计 ' + sum + ' 分，最终得分 ' + sc + ' 分，差 ' + Math.abs(sc - sum) + ' 分。两者相等才不会有争议。';
+    : '⚠ 四维合计 ' + sum + ' 分，最终得分 ' + sc + ' 分，差 ' + Math.abs(sc - sum) + ' 分';
 });
 
 document.getElementById('reviewDrawer').addEventListener('input', function (ev) {
@@ -2234,7 +2503,15 @@ document.getElementById('reviewDrawer').addEventListener('input', function (ev) 
   box.style.color = sum === sc ? '' : 'var(--warn)';
   box.textContent = sum === sc
     ? '四维合计 ' + sum + ' 分 ＝ 最终得分 ' + sc + ' 分 ✓'
-    : '⚠ 四维合计 ' + sum + ' 分，最终得分 ' + sc + ' 分，差 ' + Math.abs(sc - sum) + ' 分。两者相等才不会有争议。';
+    : '⚠ 四维合计 ' + sum + ' 分，最终得分 ' + sc + ' 分，差 ' + Math.abs(sc - sum) + ' 分';
+  scheduleReviewAutosave(id);
+});
+
+document.getElementById('reviewDrawer').addEventListener('change', function (ev) {
+  const id = ev.target && ev.target.id;
+  const m = /^id[ncs]-/.exec(id || '');
+  if (!m || !S.editing) return;
+  saveIdentityFromCard(S.editing);
 });
 
 document.getElementById('reviewDrawerClose').addEventListener('click', closeReviewDrawer);
@@ -2286,31 +2563,11 @@ document.getElementById('batchList').addEventListener('click', function (ev) {
   renderRecords();
 });
 
-function applyRecordTab() {
-  const view = document.getElementById('view-records');
-  if (!view) return;
-  view.classList.toggle('view-records-stats', S.recordTab === 'stats');
-  view.classList.toggle('view-records-roster', S.recordTab === 'roster');
-  document.querySelectorAll('[data-recordtab]').forEach(function (btn) {
-    const selected = btn.getAttribute('data-recordtab') === S.recordTab;
-    btn.classList.toggle('on', selected);
-    btn.setAttribute('aria-selected', String(selected));
-  });
-}
-
-document.querySelectorAll('[data-recordtab]').forEach(function (btn) {
-  btn.addEventListener('click', function () {
-    S.recordTab = btn.getAttribute('data-recordtab') || 'stats';
-    applyRecordTab();
-  });
-});
-
 async function renderRecords() {
   const id = S.recordBatch || (S.current ? S.current.id : (S.batches[0] && S.batches[0].id));
   if (!id) {
     document.getElementById('statCard').style.display = 'none';
     document.getElementById('rosterCard').style.display = 'none';
-    applyRecordTab();
     return;
   }
   const r = await api('/api/batch/get', { id: id });
@@ -2363,7 +2620,6 @@ async function renderRecords() {
     }
   });
   renderRoster(b);
-  applyRecordTab();
 }
 
 /* 旧数据没有作文标识时，本地从识别原文补出标题与首句（不调 AI，零成本），每批次只跑一次 */
@@ -2469,8 +2725,7 @@ function renderClassAnalysis(b) {
   const box = document.getElementById('classAi');
   const ca = b.classAnalysis;
   if (!ca) {
-    box.innerHTML = '<div class="ana-h"><span class="dot">✦</span>AI 共性分析与教学建议' +
-      '<span class="sub">生成一次调用一次模型（纯文本，成本很低）</span></div>' +
+    box.innerHTML = '<div class="ana-h"><span class="dot">✦</span>AI 共性分析与教学建议</div>' +
       '<button class="btn sm" id="btnGenClass">生成班级共性分析</button>';
     return;
   }
@@ -2585,7 +2840,7 @@ function essayRowHtml(e, b, marksHtml) {
           e.nameCandidates.map(function (c) {
             const nm = typeof c === 'string' ? c : c.name;
             const from = (c && c.from) === 'roster' ? '名单' : ((c && c.from) === 'archive' ? '档案' : '卷面认出');
-            return '<a href="#" data-cand="' + esc(nm) + '" data-re="' + e.id + '" style="margin-right:7px" title="来自' + from + '">' +
+            return '<a href="#" data-cand="' + esc(nm) + '" data-re="' + e.id + '" style="margin-right:7px">' +
               esc(nm) + '<i style="font-style:normal;color:var(--ink3);font-size:10px">(' + from + ')</i></a>';
           }).join('') + '</div>'
         : '') + '</td>' +
@@ -2593,7 +2848,7 @@ function essayRowHtml(e, b, marksHtml) {
     '<td>' + box('seatNo', idt.seatNo, '—', '80px') + '</td>' +
     '<td><b>' + (r && r.score !== undefined ? r.score : '—') + '</b>' +
       (r && r.score !== undefined && scoreGap(r) !== 0
-        ? '<span class="badge bg-warn" style="margin-left:6px" title="四维合计 ' + dimTotal(r) + ' 分">待核</span>' : '') +
+        ? '<span class="badge bg-warn" style="margin-left:6px">待核</span>' : '') +
     '</td>' +
     '<td>' + (r && r.tier ? '<span class="badge ' + tierClass(r.score) + '">' + esc(r.tier) + '</span>' : '—') + '</td>' +
     '<td>' + (e.reviewed ? '<span class="badge bg-rev">已复核</span>'
@@ -2601,7 +2856,7 @@ function essayRowHtml(e, b, marksHtml) {
       (marksHtml || '') + '</td>' +
     '<td>' + (e.file
       ? '<img class="paper-thumb" src="/uploads/' + esc(e.file) + '" data-zoom="/uploads/' + esc(e.file) +
-        '" data-cap="' + e.no + ' 号作文原卷" alt="' + e.no + ' 号原卷" title="点击查看 ' + e.no + ' 号作文原卷">'
+        '" data-cap="' + e.no + ' 号作文原卷" alt="' + e.no + ' 号作文原卷">'
       : '<span style="color:var(--ink3)">—</span>') + '</td>' +
     '<td style="color:var(--ink3);text-align:center">' + (open.has(String(e.id)) ? '▾' : '▸') + '</td></tr>';
 }
@@ -2612,12 +2867,28 @@ function renderRoster(b) {
   card.style.display = 'block';
   fillClassBar('', b);
 
-  const head = ['编号', '姓名', '班级', '考号', '得分', '档次', '状态', '原卷'];
   const ck = S.ck || (S.ck = new Set());
   const open = S.rowOpen || (S.rowOpen = new Set());
-  let html = '<thead><tr><th style="width:26px"><input type="checkbox" id="ckHead" title="全选 / 全不选"></th>' +
-    head.map((h) => '<th>' + h + '</th>').join('') + '<th style="width:30px"></th></tr></thead><tbody>';
-  b.essays.forEach(function (e) {
+  const shown = applyEssayGrid(b.essays, 'roster', b);
+  let html = '<thead><tr><th style="width:26px"><input type="checkbox" id="ckHead"></th>' +
+    gridSortHead('roster', 'no', '编号') +
+    gridSortHead('roster', 'name', '姓名') +
+    gridSortHead('roster', 'className', '班级') +
+    gridSortHead('roster', 'seatNo', '考号') +
+    gridSortHead('roster', 'score', '得分') +
+    gridSortHead('roster', 'tier', '档次') +
+    gridSortHead('roster', 'status', '状态') +
+    '<th>原卷</th><th style="width:30px"></th></tr>' +
+    '<tr class="grid-filter-row"><th></th>' +
+    gridFilterHead('roster', 'no', '编号') +
+    gridFilterHead('roster', 'name', '姓名') +
+    gridFilterHead('roster', 'className', '班级') +
+    gridFilterHead('roster', 'seatNo', '考号') +
+    gridFilterHead('roster', 'score', '得分') +
+    gridFilterHead('roster', 'tier', '档次') +
+    gridFilterHead('roster', 'status', '状态') +
+    '<th></th><th></th></tr></thead><tbody>';
+  shown.forEach(function (e) {
     const r = hasResult(e) ? eff(e) : null;
     html += essayRowHtml(e, b);
     if (open.has(String(e.id))) html += rosterDetailRow(e, r);
@@ -2625,7 +2896,7 @@ function renderRoster(b) {
   html += '</tbody>';
   document.getElementById('rosterTable').innerHTML = html;
   const hc = document.getElementById('ckHead');
-  if (hc) hc.checked = b.essays.length > 0 && b.essays.every((e) => ck.has(String(e.id)));
+  if (hc) hc.checked = shown.length > 0 && shown.every((e) => ck.has(String(e.id)));
 }
 
 /* ---- 一键填写班级：一个批次里混了几个班的卷子时批量补 ---- */
@@ -2682,7 +2953,10 @@ function selectRows(p, blankOnly) {
   const b = p === 'wb' ? S.current : (S.recordData || S.current);
   if (!b || !b.essays) return;
   const ck = S.ck || (S.ck = new Set());
-  b.essays.forEach(function (e) {
+  let rows = b.essays;
+  if (p === 'wb') rows = rows.filter(function (e) { return essayMatch(e, S.essayFilter, dupRedEssayIds()); });
+  rows = applyEssayGrid(rows, p === 'wb' ? 'wb' : 'roster', b);
+  rows.forEach(function (e) {
     const blank = !String((e.identity || {}).className || '').trim();
     if (!blankOnly || blank) ck.add(String(e.id));
   });
@@ -2780,26 +3054,18 @@ async function saveRosterRow(essayId, tableSel) {
     ? (S.current && S.current.id)
     : (S.recordBatch || (S.current && S.current.id));
   if (!batchId) return;
-  const res = await api('/api/identity', { batchId: batchId, essayId: essayId, identity: identity });
-  if (!res.ok) { alert('保存失败：' + res.error); return; }
-
-  // 本地同步，避免重新渲染导致输入框失焦
-  const apply = (batch) => {
-    if (!batch) return;
-    const i = batch.essays.findIndex((x) => x.id === essayId);
-    if (i > -1) batch.essays[i] = res.essay;
-  };
-  apply(S.recordData);
-  apply(S.current);
-
-  // 班级可能改了：顶栏下拉框、历史批次列表旁的班级名跟着刷新（异步，不重画登分表、不打断输入）
-  refreshSummaries();
-
-  row.querySelectorAll('.rin').forEach(function (el) {
-    if (el.value.trim()) el.classList.add('filled'); else el.classList.remove('filled');
-  });
-  const tag = row.querySelector('[data-sv]');
-  if (tag) { tag.classList.add('on'); setTimeout(function () { tag.classList.remove('on'); }, 1500); }
+  const batch = tableSel === '#wbTable' ? S.current : (S.recordData || S.current);
+  const essay = batch && batch.essays.find(function (x) { return x.id === essayId; });
+  const before = essay && essay.identity || {};
+  if (normalizedIdentity(before).name === normalizedIdentity(identity).name &&
+      normalizedIdentity(before).className === normalizedIdentity(identity).className &&
+      normalizedIdentity(before).seatNo === normalizedIdentity(identity).seatNo) return;
+  try {
+    await applyIdentityValues(batchId, essayId, identity);
+    recordIdentityHistory(batchId, essayId, before, identity);
+  } catch (err) {
+    alert('保存失败：' + err.message);
+  }
 }
 
 /* 姓名栏回车 → 跳到下一行的姓名栏，方便连续录入 */
@@ -2856,27 +3122,19 @@ async function openRosterEditor() {
   const cur = r.students || [];
   const body = document.getElementById('recBody');
   body.innerHTML =
-    '<h5 style="margin:0 0 4px">班级名单　<span style="font-weight:400;color:var(--ink3);font-size:13px">贴一次，之后每次批改都能用</span></h5>' +
-    '<div class="hint" style="font-size:13px;line-height:1.8">' +
-      '一行一个人，<b>考号 / 学号 + 姓名</b>即可：「24 同学A」「24,同学A」「同学A 24」。<br>' +
-      '直接从成绩表里复制整行也行（如 <span class="mono">| 12 | 24 | 同学A | 334.0 |</span>），多余的列会被忽略。<br>' +
-      '作用：卷面上手写的姓名认不准时，用<b>考号</b>把它对到名单里的姓名上 —— 数字比草字可靠得多。' +
-    '</div>' +
+    '<h5 style="margin:0 0 4px">班级名单</h5>' +
     '<div class="row" style="margin:10px 0 6px">' +
       '<div style="flex:1"><label class="lb">班级名称</label>' +
         '<input type="text" id="rostCls" value="' + esc(cls) + '" placeholder="如 九二班"></div>' +
     '</div>' +
-    '<label class="lb">名单（每行一人）</label>' +
+    '<label class="lb">名单</label>' +
     '<textarea id="rostText" style="min-height:260px;font-size:13px;line-height:1.8" placeholder="24 同学A&#10;3 同学B&#10;35 同学C"></textarea>' +
     '<div class="btn-row" style="margin-top:12px">' +
       '<button class="btn orange" id="rostSave">保存名单</button>' +
       '<button class="btn ghost" id="rostClose">关闭</button>' +
       '<span class="hint" id="rostHint">' + (cur.length ? '当前已存 ' + cur.length + ' 人' : '这个班还没有名单') + '</span>' +
     '</div>' +
-    ((r.classes || []).length
-      ? '<div class="hint" style="margin-top:10px">已存名单的班级：' +
-        r.classes.map(function (c) { return esc(c.className) + '（' + c.count + ' 人）'; }).join('　·　') + '</div>'
-      : '');
+    '';
   document.getElementById('recCap').textContent = '班级名单';
   document.getElementById('recModal').classList.add('on');
   const ta = document.getElementById('rostText');
@@ -2894,10 +3152,10 @@ async function openRosterEditor() {
     if (!className) { alert('请先填写班级名称'); return; }
     const res = await api('/api/class/list', { className: className, text: text });
     if (!res.ok) { alert('保存失败：' + (res.error || '')); return; }
-    document.getElementById('rostHint').textContent = '已保存 ' + res.saved + ' 人，之后批改会自动用这份名单核对姓名';
+    document.getElementById('rostHint').textContent = '已保存 ' + res.saved + ' 人';
     document.getElementById('recModal').classList.remove('on');
     alert('已保存「' + res.className + '」名单 ' + res.saved + ' 人。\n\n' +
-      '之后：卷面上认到考号/学号就自动对到人；已经批过的批次可以点「识别姓名」重跑一遍。');
+      '名单已更新。');
   });
 }
 document.getElementById('btnRosterList').addEventListener('click', openRosterEditor);
@@ -3027,7 +3285,7 @@ async function renderArchive() {
   const note = document.getElementById('unnamedNote');
   if (r.unlinked) {
     note.style.display = 'block';
-    note.textContent = '还有 ' + r.unlinked + ' 篇作文有姓名但没能归档，通常是姓名或班级写法特殊。到「记录与统计」检查一下这些篇目的学生信息即可。';
+    note.textContent = r.unlinked + ' 篇作文未归档';
   } else {
     note.style.display = 'none';
   }
@@ -3049,9 +3307,9 @@ function renderClassList() {
       (c.unnamed ? '　·　' + c.unnamed + ' 篇未归名' : '') + '</span>' +
       // 「（未填班级）」是未归名作文的汇总桶，不是真实班级，不给删除按钮
       (c.className === '（未填班级）' ? '' :
-        '<i class="clx" data-cldel="' + esc(c.className) + '" title="删除该班级（连学生档案与名下作文一起删）">✕</i>') + '</div>';
+        '<i class="clx" data-cldel="' + esc(c.className) + '">✕</i>') + '</div>';
   });
-  html += '<div class="chip add" data-cladd="1" title="新建一个空班级，名单稍后贴或用花名册导入">' +
+  html += '<div class="chip add" data-cladd="1">' +
     '<b>＋ 添加班级</b></div>';
   html += '</div>';
   all.innerHTML = html;
@@ -3060,9 +3318,47 @@ function renderClassList() {
 function filteredStudents() {
   const r = S.archive;
   if (!r) return [];
-  return r.students.filter(function (s) {
+  const rows = r.students.filter(function (s) {
     return !S.archClass || s.className === S.archClass;
   });
+  return applyGrid(rows, 'students', studentGridValue);
+}
+
+function studentGridValue(s, key) {
+  if (key === 'name') return s.name || '';
+  if (key === 'className') return s.className || '';
+  if (key === 'seatNo') return s.seatNo || '';
+  if (key === 'records') return s.records.length;
+  if (key === 'avg') return s.avg === null ? '' : s.avg;
+  if (key === 'best') return s.best === null ? '' : s.best;
+  if (key === 'worst') return s.worst === null ? '' : s.worst;
+  if (key === 'last') return s.last ? (s.last.batchTitle || '') + ' ' + (s.last.score === null ? '未批改' : s.last.score) : '';
+  if (key === 'delta') return s.delta === null || s.delta === undefined ? '' : s.delta;
+  return '';
+}
+
+function unnamedGridValue(u, key) {
+  if (key === 'no') return u.no;
+  if (key === 'batchTitle') return u.batchTitle || '';
+  if (key === 'title') return u.title || '';
+  if (key === 'firstSentence') return u.firstSentence || '';
+  if (key === 'name') return u.name || '';
+  if (key === 'className') return u.className || '';
+  if (key === 'seatNo') return u.seatNo || '';
+  if (key === 'score') return u.score === null || u.score === undefined ? '' : u.score;
+  if (key === 'status') return u.reviewed ? '已复核' : (u.status === 'error' ? '失败' : (u.status === 'done' ? 'AI 初评' : '未批改'));
+  return '';
+}
+
+function historyGridValue(rec, key) {
+  if (key === 'seq') return rec.seq;
+  if (key === 'date') return rec.date || '';
+  if (key === 'batchTitle') return rec.batchTitle || '';
+  if (key === 'no') return rec.no;
+  if (key === 'score') return rec.score === null || rec.score === undefined ? '' : rec.score;
+  if (key === 'tier') return rec.tier || '';
+  if (key === 'status') return rec.reviewed ? '已复核' : 'AI 初评';
+  return '';
 }
 
 /* 当前选中班级下的「未归名作文」（没有姓名、游离在档案之外的篇目） */
@@ -3075,23 +3371,41 @@ function currentUnnamedEssays() {
   }
   const all = [];
   r.classes.forEach(function (c) { if (c.unnamedEssays) all.push.apply(all, c.unnamedEssays); });
-  return all;
+  return applyGrid(all, 'unnamed', unnamedGridValue);
 }
 
 /* 未归名作文区块：可勾选、补姓名归入档案、删除——与正常学生一样管理 */
 function unnamedEssaysBlock(list) {
   const ck = S.unCk || (S.unCk = new Set());
   let h = '<div class="blk" style="margin-top:14px"><h5>未归名作文 · ' + list.length + ' 篇</h5>' +
-    '<div class="hint" style="font-size:12.5px;line-height:1.8">这些作文还没识别到姓名，所以没进任何学生档案。' +
-    '在「姓名」栏补上姓名（班级 / 考号可改），失焦后自动归入档案；勾选后可以批量删除。</div>' +
     '<div class="row" style="margin:8px 0">' +
       '<a href="javascript:void(0)" data-uall style="font-size:12px;margin-right:10px">全选</a>' +
       '<a href="javascript:void(0)" data-unone style="font-size:12px;margin-right:14px">全不选</a>' +
       '<button class="btn sm danger" data-udelbatch' + (ck.size ? '' : ' disabled') + '>删除勾选的 <span data-ucnt>' + ck.size + '</span> 篇</button>' +
     '</div>' +
     '<div class="tbl-wrap"><table><thead><tr>' +
-    '<th style="width:26px"></th><th>编号</th><th>批次</th><th>作文标题</th><th>正文首句</th><th>姓名</th><th>班级</th><th>考号</th><th>得分</th><th>状态</th><th>原卷</th><th></th>' +
-    '</tr></thead><tbody>';
+    '<th style="width:26px"></th>' +
+    gridSortHead('unnamed', 'no', '编号') +
+    gridSortHead('unnamed', 'batchTitle', '批次') +
+    gridSortHead('unnamed', 'title', '作文标题') +
+    gridSortHead('unnamed', 'firstSentence', '正文首句') +
+    gridSortHead('unnamed', 'name', '姓名') +
+    gridSortHead('unnamed', 'className', '班级') +
+    gridSortHead('unnamed', 'seatNo', '考号') +
+    gridSortHead('unnamed', 'score', '得分') +
+    gridSortHead('unnamed', 'status', '状态') +
+    '<th>原卷</th><th></th></tr>' +
+    '<tr class="grid-filter-row"><th></th>' +
+    gridFilterHead('unnamed', 'no', '编号') +
+    gridFilterHead('unnamed', 'batchTitle', '批次') +
+    gridFilterHead('unnamed', 'title', '标题') +
+    gridFilterHead('unnamed', 'firstSentence', '首句') +
+    gridFilterHead('unnamed', 'name', '姓名') +
+    gridFilterHead('unnamed', 'className', '班级') +
+    gridFilterHead('unnamed', 'seatNo', '考号') +
+    gridFilterHead('unnamed', 'score', '得分') +
+    gridFilterHead('unnamed', 'status', '状态') +
+    '<th></th><th></th></tr></thead><tbody>';
   list.forEach(function (u) {
     const hasSc = u.score !== null && u.score !== undefined;
     const sc = hasSc ? u.score : '—';
@@ -3111,7 +3425,7 @@ function unnamedEssaysBlock(list) {
       '<td>' + st + '</td>' +
       '<td>' + (u.file
         ? '<img class="paper-thumb" src="/uploads/' + esc(u.file) + '" data-zoom="/uploads/' + esc(u.file) +
-          '" data-cap="' + u.no + ' 号作文原卷" alt="原卷" title="点击查看原卷">'
+          '" data-cap="' + u.no + ' 号作文原卷" alt="原卷">'
         : '<span style="color:var(--ink3)">—</span>') + '</td>' +
       '<td><button class="btn sm ghost" data-udel="' + u.essayId + '" data-un="' + u.no + '">删除</button></td>' +
       '</tr>';
@@ -3205,12 +3519,28 @@ document.getElementById('stuList').addEventListener('change', function (ev) {
 /* 未归名作文补姓名：失焦即保存归入档案 */
 document.getElementById('stuList').addEventListener('focusout', function (ev) {
   const el = ev.target;
-  if (!el.classList || !el.classList.contains('uname')) return;
-  const row = el.closest('tr[data-una]');
-  if (!row) return;
-  const nameEl = row.querySelector('[data-uf="name"]');
-  if (!nameEl || !nameEl.value.trim()) return;
-  saveUnnamedRow(row.getAttribute('data-una'));
+  if (el.classList && el.classList.contains('srin')) {
+    saveStudentInline(el.getAttribute('data-sid'));
+    return;
+  }
+  if (el.classList && el.classList.contains('uname')) {
+    const row = el.closest('tr[data-una]');
+    if (!row) return;
+    const nameEl = row.querySelector('[data-uf="name"]');
+    if (!nameEl || !nameEl.value.trim()) return;
+    saveUnnamedRow(row.getAttribute('data-una'));
+  }
+});
+
+document.getElementById('stuList').addEventListener('keydown', function (ev) {
+  const el = ev.target;
+  if (!el.classList || !el.classList.contains('srin')) return;
+  if (ev.key === 'Enter') {
+    ev.preventDefault();
+    el.blur();
+  } else if (ev.key === 'Escape') {
+    el.blur();
+  }
 });
 
 function renderStudentList() {
@@ -3223,14 +3553,35 @@ function renderStudentList() {
   const unnamed = currentUnnamedEssays();
   if (!list.length && !unnamed.length) {
     box.innerHTML = '<div class="empty"><div class="ic">' + icon('user', 34) +
-      '</div>还没有归档的学生<br>批改时若识别到卷面姓名，或你在登分表里填了姓名，这里就会自动建立档案</div>';
+      '</div>没有匹配的学生</div>';
     return;
   }
 
   let html = '';
   if (list.length) {
-    html += '<div class="tbl-wrap"><table>' +
-      '<thead><tr><th style="width:26px"></th><th>姓名</th><th>班级</th><th>学号</th><th>作文次数</th><th>平均分</th><th>最高</th><th>最低</th><th>最近一次</th><th>较上次</th><th>操作</th></tr></thead><tbody>';
+    html += '<div class="tbl-wrap"><table id="studentTable">' +
+      '<thead><tr><th style="width:26px"></th>' +
+      gridSortHead('students', 'name', '姓名') +
+      gridSortHead('students', 'className', '班级') +
+      gridSortHead('students', 'seatNo', '学号') +
+      gridSortHead('students', 'records', '作文次数') +
+      gridSortHead('students', 'avg', '平均分') +
+      gridSortHead('students', 'best', '最高') +
+      gridSortHead('students', 'worst', '最低') +
+      gridSortHead('students', 'last', '最近一次') +
+      gridSortHead('students', 'delta', '较上次') +
+      '<th>操作</th></tr>' +
+      '<tr class="grid-filter-row"><th></th>' +
+      gridFilterHead('students', 'name', '姓名') +
+      gridFilterHead('students', 'className', '班级') +
+      gridFilterHead('students', 'seatNo', '学号') +
+      gridFilterHead('students', 'records', '次数') +
+      gridFilterHead('students', 'avg', '平均分') +
+      gridFilterHead('students', 'best', '最高') +
+      gridFilterHead('students', 'worst', '最低') +
+      gridFilterHead('students', 'last', '最近一次') +
+      gridFilterHead('students', 'delta', '升降') +
+      '<th></th></tr></thead><tbody>';
     const ck = S.stuCk || (S.stuCk = new Set());
     list.forEach(function (s) {
       let d = '<span class="delta flat">—</span>';
@@ -3242,9 +3593,9 @@ function renderStudentList() {
       const last = s.last;
       html += '<tr data-stu="' + s.id + '" style="cursor:pointer">' +
         '<td><input type="checkbox" class="stuck" data-stuck="' + s.id + '"' + (ck.has(s.id) ? ' checked' : '') + '></td>' +
-        '<td><b>' + esc(s.name) + '</b></td>' +
-        '<td>' + esc(s.className || '—') + '</td>' +
-        '<td>' + esc(s.seatNo || '—') + '</td>' +
+        '<td><input class="srin" data-sf="name" data-sid="' + s.id + '" value="' + esc(s.name) + '"><span class="saved" data-ssv="' + s.id + '">已存</span></td>' +
+        '<td><input class="srin" data-sf="className" data-sid="' + s.id + '" value="' + esc(s.className || '') + '" placeholder="—"></td>' +
+        '<td><input class="srin" data-sf="seatNo" data-sid="' + s.id + '" value="' + esc(s.seatNo || '') + '" placeholder="—"></td>' +
         '<td>' + s.records.length + ' 次</td>' +
         '<td><b>' + (s.avg === null ? '—' : s.avg) + '</b></td>' +
         '<td>' + (s.best === null ? '—' : s.best) + '</td>' +
@@ -3254,14 +3605,94 @@ function renderStudentList() {
           : '—') + '</td>' +
         '<td>' + d + '</td>' +
         '<td style="white-space:nowrap">' +
-          '<button class="btn sm ghost" data-stuedit="' + s.id + '">编辑</button> ' +
+          '<button class="btn sm ghost" data-stuedit="' + s.id + '">详情</button> ' +
           '<button class="btn sm ghost" data-studel="' + s.id + '" data-stun="' + esc(s.name) + '" data-sturc="' + s.records.length + '">删除</button>' +
         '</td></tr>';
     });
     html += '</tbody></table></div>';
+  } else if (unnamed.length) {
+    html += '<div class="empty"><div class="ic">' + icon('user', 34) + '</div>没有匹配的学生</div>';
   }
   if (unnamed.length) html += unnamedEssaysBlock(unnamed);
   box.innerHTML = html;
+}
+
+async function applyStudentValues(studentId, student) {
+  const r = await api('/api/student/update', { id: studentId, student: student });
+  if (!r.ok) throw new Error(r.error || '保存失败');
+  await renderArchive();
+  if (document.getElementById('stuDetail').style.display === 'block') {
+    await renderStudentDetail(r.id || studentId);
+  }
+  return r;
+}
+
+function recordStudentHistory(studentId, before, after) {
+  const oldValue = {
+    name: String(before.name || ''),
+    className: String(before.className || ''),
+    seatNo: String(before.seatNo || '')
+  };
+  const newValue = {
+    name: String(after.name || ''),
+    className: String(after.className || ''),
+    seatNo: String(after.seatNo || '')
+  };
+  recordHistory({
+    key: 'student:' + studentId,
+    undo: function () { return applyStudentValues(studentId, oldValue); },
+    redo: function () { return applyStudentValues(studentId, newValue); }
+  });
+}
+
+async function saveStudentInline(studentId) {
+  const row = document.querySelector('#studentTable tr[data-stu="' + studentId + '"]');
+  if (!row) return;
+  const current = (S.archive && S.archive.students || []).find(function (s) { return s.id === studentId; });
+  if (!current) return;
+  const val = function (key) {
+    const el = row.querySelector('[data-sf="' + key + '"]');
+    return el ? el.value.trim() : '';
+  };
+  const next = { name: val('name'), className: val('className'), seatNo: val('seatNo') };
+  if (!next.name) {
+    alert('姓名不能为空');
+    renderStudentList();
+    return;
+  }
+  if (next.name === current.name &&
+      next.className === String(current.className || '') &&
+      next.seatNo === String(current.seatNo || '')) return;
+  try {
+    await applyStudentValues(studentId, next);
+    recordStudentHistory(studentId, current, next);
+  } catch (err) {
+    alert('保存失败：' + err.message);
+  }
+}
+
+async function saveStudentDrawer(studentId) {
+  const current = (S.archive && S.archive.students || []).find(function (s) { return s.id === studentId; });
+  if (!current) return;
+  const next = {
+    name: document.getElementById('stName').value.trim(),
+    className: document.getElementById('stClass').value.trim(),
+    seatNo: document.getElementById('stNo').value.trim()
+  };
+  if (!next.name) {
+    alert('姓名不能为空');
+    await renderStudentDetail(studentId);
+    return;
+  }
+  if (next.name === current.name &&
+      next.className === String(current.className || '') &&
+      next.seatNo === String(current.seatNo || '')) return;
+  try {
+    await applyStudentValues(studentId, next);
+    recordStudentHistory(studentId, current, next);
+  } catch (err) {
+    alert('保存失败：' + err.message);
+  }
 }
 
 function openStudentDrawer() {
@@ -3290,6 +3721,12 @@ async function renderStudentDetail(id) {
   if (!r.ok) { alert('读取失败：' + r.error); return; }
   const s = r.student;
   const recs = r.records || [];
+  if (S.stuDetailId !== id) {
+    S.stuDetailId = id;
+    GRID.history = { filters: {}, sortKey: 'date', sortDir: 'asc' };
+  }
+  recs.forEach(function (x, i) { x.seq = i + 1; });
+  const shownRecs = applyGrid(recs, 'history', historyGridValue);
 
   let h = '<button class="stu-drawer-close" id="btnStuDrawerClose" aria-label="关闭学生档案">×</button>' +
     '<div class="card-h"><span class="dot">◍</span>' + esc(s.name) +
@@ -3298,14 +3735,11 @@ async function renderStudentDetail(id) {
 
   // 修改档案
   h += '<div class="row" style="align-items:flex-end">' +
-    '<div><label class="lb">姓名</label><input type="text" id="stName" value="' + esc(s.name) + '"></div>' +
-    '<div><label class="lb">班级</label><input type="text" id="stClass" value="' + esc(s.className || '') + '"></div>' +
-    '<div><label class="lb">学号</label><input type="text" id="stNo" value="' + esc(s.seatNo || '') + '"></div>' +
-    '<div style="flex:0 0 auto;min-width:0"><button class="btn sm" id="btnSaveStu" data-sid="' + s.id + '">保存并同步到所有作文</button>' +
-    ' <button class="btn sm ghost" id="btnDelStu" data-sid="' + s.id + '" data-stun="' + esc(s.name) + '" data-sturc="' + recs.length + '">删除该学生</button></div>' +
+    '<div><label class="lb">姓名</label><input type="text" class="student-edit" id="stName" data-sid="' + s.id + '" value="' + esc(s.name) + '"></div>' +
+    '<div><label class="lb">班级</label><input type="text" class="student-edit" id="stClass" data-sid="' + s.id + '" value="' + esc(s.className || '') + '"></div>' +
+    '<div><label class="lb">学号</label><input type="text" class="student-edit" id="stNo" data-sid="' + s.id + '" value="' + esc(s.seatNo || '') + '"></div>' +
+    '<div style="flex:0 0 auto;min-width:0"><button class="btn sm ghost" id="btnDelStu" data-sid="' + s.id + '" data-stun="' + esc(s.name) + '" data-sturc="' + recs.length + '">删除该学生</button></div>' +
     '</div>';
-  h += '<div class="hint">改名或改班级后，这名学生已有的 ' + recs.length + ' 次记录会一起更新。若改名后与另一位学生重名同班，两人会被合并。</div>';
-
   // 成绩走势
   const scored = recs.filter(function (x) { return x.score !== null; });
   if (scored.length) {
@@ -3313,7 +3747,7 @@ async function renderStudentDetail(id) {
     scored.forEach(function (x, i) {
       const pct = Math.max(6, Math.round((x.score / 25) * 68));
       const d = new Date(x.date);
-      h += '<div class="b" title="' + esc(x.batchTitle) + '：' + x.score + ' 分">' +
+      h += '<div class="b">' +
         '<span class="val">' + x.score + '</span>' +
         '<div class="bar" style="height:' + pct + '%"></div>' +
         '<span class="lbl">第 ' + (i + 1) + ' 次</span></div>';
@@ -3329,12 +3763,29 @@ async function renderStudentDetail(id) {
 
   // 历次明细
   h += '<div class="blk"><h5>历次作文明细</h5><div class="tbl-wrap"><table>' +
-    '<thead><tr><th>次序</th><th>日期</th><th>作文题目</th><th>本批编号</th><th>得分</th><th>档次</th><th>状态</th><th></th></tr></thead><tbody>';
-  recs.forEach(function (x, i) {
-    x.seq = i + 1;
+    '<thead><tr>' +
+    gridSortHead('history', 'seq', '次序') +
+    gridSortHead('history', 'date', '日期') +
+    gridSortHead('history', 'batchTitle', '作文题目') +
+    gridSortHead('history', 'no', '本批编号') +
+    gridSortHead('history', 'score', '得分') +
+    gridSortHead('history', 'tier', '档次') +
+    gridSortHead('history', 'status', '状态') +
+    '<th></th></tr>' +
+    '<tr class="grid-filter-row">' +
+    gridFilterHead('history', 'seq', '次序') +
+    gridFilterHead('history', 'date', '日期') +
+    gridFilterHead('history', 'batchTitle', '题目') +
+    gridFilterHead('history', 'no', '编号') +
+    gridFilterHead('history', 'score', '得分') +
+    gridFilterHead('history', 'tier', '档次') +
+    gridFilterHead('history', 'status', '状态') +
+    '<th></th></tr></thead><tbody>';
+  shownRecs.forEach(function (x) {
+    const i = recs.indexOf(x);
     const d = new Date(x.date);
     const p = (n) => String(n).padStart(2, '0');
-    h += '<tr data-rec="' + i + '" style="cursor:pointer" title="点击查看这一篇的完整批改信息">' +
+    h += '<tr data-rec="' + i + '" style="cursor:pointer">' +
       '<td>第 ' + (i + 1) + ' 次</td>' +
       '<td>' + d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '</td>' +
       '<td class="wrapcell">' + esc(x.batchTitle || '') + '</td>' +
@@ -3407,10 +3858,10 @@ function openRecDetail(rec) {
   if (rec.transcription) h += '<div class="blk"><h5>识别原文</h5><div class="ta mono">' + esc(rec.transcription) + '</div></div>';
   if (rec.file) {
     h += '<div class="blk"><h5>原始照片</h5><img class="rec-img" src="/uploads/' + esc(rec.file) +
-      '" alt="作文原图"><div class="hint">点图片放大</div></div>';
+      '" alt="作文原图"></div>';
   }
   if (sc === null && !rec.transcription && !rec.comment) {
-    h += '<div class="note">这一篇还没有批改结果。到工作台批改后再回来看。</div>';
+    h += '<div class="note">未批改</div>';
   }
 
   document.getElementById('recBody').innerHTML = h;
@@ -3524,8 +3975,7 @@ document.getElementById('rosterFile').addEventListener('change', async function 
     fr.readAsDataURL(f);
   });
   const body = document.getElementById('recBody');
-  body.innerHTML = '<h5 style="margin:0 0 6px">正在识别「' + esc(f.name) + '」…</h5>' +
-    '<div class="hint">AI 正在从文件里辨认班级、姓名和学号（不需要固定格式），一般十几秒。</div>';
+  body.innerHTML = '<h5 style="margin:0 0 6px">正在识别「' + esc(f.name) + '」…</h5>';
   document.getElementById('recCap').textContent = '导入花名册';
   document.getElementById('recModal').classList.add('on');
   const r = await api('/api/roster/import-preview', { name: f.name, dataBase64: dataBase64 });
@@ -3539,8 +3989,7 @@ document.getElementById('rosterFile').addEventListener('change', async function 
   }
   let html = '<h5 style="margin:0 0 6px">识别结果　<span style="font-weight:400;color:var(--ink3);font-size:13px">' +
     r.groups.length + ' 个班 · 共 ' + r.groups.reduce(function (a, g) { return a + g.students.length; }, 0) +
-    ' 名学生</span></h5>' +
-    '<div class="hint">核对一下，把不要的班去掉勾，点「导入」会：①存为班级名单 ②建学生档案（之后批改到作文自动并入）。</div>';
+    ' 名学生</span></h5>';
   r.groups.forEach(function (g, i) {
     html += '<div class="blk" style="margin-top:10px"><label style="display:flex;gap:8px;align-items:center">' +
       '<input type="checkbox" class="riG" data-ri="' + i + '" checked><b>' + esc(g.className) + '</b>' +
@@ -3666,24 +4115,26 @@ document.getElementById('recBody').addEventListener('click', function (ev) {
   document.getElementById('modal').classList.add('on');
 });
 
-document.getElementById('stuDetail').addEventListener('click', async function (ev) {
+document.getElementById('stuDetail').addEventListener('click', function (ev) {
   const del = ev.target.closest('#btnDelStu');
   if (del) { deleteStudent(del.dataset.sid, del.dataset.stun, Number(del.dataset.sturc || 0)); return; }
-  const btn = ev.target.closest('#btnSaveStu');
-  if (!btn) return;
-  const g = (id) => document.getElementById(id).value.trim();
-  if (!g('stName')) { alert('姓名不能为空'); return; }
-  btn.disabled = true;
-  const r = await api('/api/student/update', {
-    id: btn.dataset.sid,
-    student: { name: g('stName'), className: g('stClass'), seatNo: g('stNo') }
-  });
-  btn.disabled = false;
-  if (!r.ok) { alert('保存失败：' + r.error); return; }
-  await renderArchive();
-  // 保存可能触发同名同班合并，被编辑的这条 id 会被并入另一条后消失；
-  // 用服务端返回的存活 id 重开详情，否则会报「学生档案不存在」。
-  renderStudentDetail(r.id || btn.dataset.sid);
+});
+
+document.getElementById('stuDetail').addEventListener('change', function (ev) {
+  const input = ev.target.closest('.student-edit');
+  if (!input) return;
+  saveStudentDrawer(input.getAttribute('data-sid'));
+});
+
+document.getElementById('stuDetail').addEventListener('keydown', function (ev) {
+  const input = ev.target.closest('.student-edit');
+  if (!input) return;
+  if (ev.key === 'Enter') {
+    ev.preventDefault();
+    input.blur();
+  } else if (ev.key === 'Escape') {
+    input.blur();
+  }
 });
 
 document.getElementById('btnArchiveCsv').addEventListener('click', function () {
@@ -3702,7 +4153,6 @@ function renderPresets() {
 
 function presetNote(i) {
   const p = S.presets[i];
-  document.getElementById('presetNote').textContent = p ? p.note : '';
   if (p && p.baseUrl) {
     document.getElementById('sBaseUrl').value = p.baseUrl;
     document.getElementById('sModel').value = p.model;
@@ -3727,8 +4177,8 @@ function fillSettings() {
   document.getElementById('sModelEssay').checked = !!S.settings.modelEssay;
   document.getElementById('sForceJson').checked = !!S.settings.forceJson;
   document.getElementById('keyHint').textContent = S.settings.hasKey
-    ? '已保存 Key（' + S.settings.keyTail + '）。要更换请直接粘贴新的，不改就留空。'
-    : '还没有保存 Key。';
+    ? '已保存 ' + S.settings.keyTail
+    : '未保存 Key';
   document.getElementById('sKey').value = '';
   checkModel();
 }
@@ -3744,13 +4194,13 @@ function checkModel() {
   const looksVision = /(vl|vision|4v|omni|gpt-4o|gemini|claude|glm-4v)/.test(m);
   if (isDS && DS_VISION_OK.indexOf(m) === -1) {
     w.style.color = 'var(--danger)';
-    w.textContent = '⚠ ' + el.value + ' 不支持图片输入。DeepSeek 请填 deepseek-flash（旧名 deepseek-v4-flash 也可用）。';
+    w.textContent = '⚠ 模型不支持图片输入';
   } else if (!isDS && !looksVision) {
     w.style.color = 'var(--warn)';
-    w.textContent = '提示：请确认这个模型支持图片输入（名称通常含 vl / vision / 4v）。';
+    w.textContent = '⚠ 请确认模型支持图片输入';
   } else {
     w.style.color = 'var(--ok)';
-    w.textContent = '✓ 这个模型支持图片输入。';
+    w.textContent = '✓ 支持图片输入';
   }
 }
 document.getElementById('sModel').addEventListener('input', checkModel);
