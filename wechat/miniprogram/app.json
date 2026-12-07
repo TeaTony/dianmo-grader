@@ -1,0 +1,18 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/batch-create/batch-create",
+    "pages/batch-detail/batch-detail",
+    "pages/essay-detail/essay-detail"
+  ],
+  "window": {
+    "navigationBarTitleText": "点墨",
+    "navigationBarBackgroundColor": "#2563EB",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#F5F8FC",
+    "backgroundTextStyle": "dark"
+  },
+  "style": "v2",
+  "lazyCodeLoading": "requiredComponents",
+  "sitemapLocation": "sitemap.json"
+}

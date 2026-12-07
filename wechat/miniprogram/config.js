@@ -1,0 +1,12 @@
+/**
+ * 部署前只需改这里：
+ * 1. envId：微信云托管环境 ID
+ * 2. serviceName：云托管服务名称
+ *
+ * 此处留空时，小程序会显示配置提示，不会误连到其他环境。
+ */
+module.exports = {
+  envId: 'dianmo-prod',
+  serviceName: 'dianmo',
+  requestTimeout: 15000
+};

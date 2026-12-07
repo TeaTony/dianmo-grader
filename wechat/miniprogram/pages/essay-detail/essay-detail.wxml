@@ -1,0 +1,143 @@
+<view class="page">
+  <view wx:if="{{loading}}" class="card empty">正在读取批改结果</view>
+  <view wx:elif="{{error}}" class="card">
+    <view class="section-title">读取失败</view>
+    <view class="muted error-text">{{error}}</view>
+  </view>
+
+  <block wx:elif="{{result}}">
+    <view class="score-card">
+      <view class="row-between">
+        <view>
+          <view class="score-label">教师确认分</view>
+          <view class="big-score">{{result.score}}<text class="score-max">/25</text></view>
+        </view>
+        <view class="tier-badge">{{result.tier}}</view>
+      </view>
+      <view class="dimension-row">
+        <view class="dimension">
+          <text class="dimension-value">{{result.dimensions.content}}</text>
+          <text class="dimension-label">内容 /10</text>
+        </view>
+        <view class="dimension">
+          <text class="dimension-value">{{result.dimensions.language}}</text>
+          <text class="dimension-label">语言 /10</text>
+        </view>
+        <view class="dimension">
+          <text class="dimension-value">{{result.dimensions.structure}}</text>
+          <text class="dimension-label">结构 /3</text>
+        </view>
+        <view class="dimension">
+          <text class="dimension-value">{{result.dimensions.handwriting}}</text>
+          <text class="dimension-label">书写 /2</text>
+        </view>
+      </view>
+      <view class="ai-disclaimer">
+        <text class="ai-note">AI 初评</text>
+        <text>最终成绩以教师复核为准</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="section-title">写作要点核对</view>
+      <view wx:if="{{!result.pointsDetail.length}}" class="muted detail-empty">暂无要点核对明细</view>
+      <view wx:for="{{result.pointsDetail}}" wx:key="index" class="point-result {{item.covered ? 'covered' : 'missed'}}">
+        <view class="point-mark">{{item.covered ? '✓' : '!'}}</view>
+        <view class="grow">
+          <view class="point-text">{{item.point}}</view>
+          <view wx:if="{{item.note}}" class="muted small">{{item.note}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view wx:if="{{result.problems.length || result.suggestions.length}}" class="card">
+      <view wx:if="{{result.problems.length}}">
+        <view class="section-title">主要问题</view>
+        <view wx:for="{{result.problems}}" wx:key="index" class="list-line">
+          <text class="list-no">{{index + 1}}</text>
+          <text class="grow">{{item}}</text>
+        </view>
+      </view>
+      <view wx:if="{{result.suggestions.length}}" class="{{result.problems.length ? 'sub-section' : ''}}">
+        <view class="section-title">改进建议</view>
+        <view wx:for="{{result.suggestions}}" wx:key="index" class="list-line">
+          <text class="list-no orange">{{index + 1}}</text>
+          <text class="grow">{{item}}</text>
+        </view>
+      </view>
+    </view>
+
+    <view wx:if="{{result.errors.length}}" class="card">
+      <view class="section-title">逐句纠错</view>
+      <view wx:for="{{result.errors}}" wx:key="index" class="error-item">
+        <view class="error-wrong">{{item.text}}</view>
+        <view wx:if="{{item.fix}}" class="error-fix">→ {{item.fix}}</view>
+        <view class="muted small error-note">{{item.type}}{{item.note ? ' · ' + item.note : ''}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="section-title">教师复核</view>
+      <view class="review-tip">教师改动后保存，成绩表和后续记录均以复核结果为准。</view>
+
+      <view class="score-fields">
+        <view class="field compact">
+          <text class="label">总分</text>
+          <input class="input" type="number" value="{{form.score}}" data-field="score" bindinput="onFieldInput" />
+        </view>
+        <view class="field compact">
+          <text class="label">档次</text>
+          <picker range="{{tiers}}" value="{{tierIndex}}" bindchange="onTierChange">
+            <view class="picker">{{tiers[tierIndex]}}</view>
+          </picker>
+        </view>
+      </view>
+
+      <view class="dimension-inputs">
+        <view class="field compact">
+          <text class="label">内容 /10</text>
+          <input class="input" type="number" value="{{form.content}}" data-field="content" bindinput="onFieldInput" />
+        </view>
+        <view class="field compact">
+          <text class="label">语言 /10</text>
+          <input class="input" type="number" value="{{form.language}}" data-field="language" bindinput="onFieldInput" />
+        </view>
+        <view class="field compact">
+          <text class="label">结构 /3</text>
+          <input class="input" type="number" value="{{form.structure}}" data-field="structure" bindinput="onFieldInput" />
+        </view>
+        <view class="field compact">
+          <text class="label">书写 /2</text>
+          <input class="input" type="number" value="{{form.handwriting}}" data-field="handwriting" bindinput="onFieldInput" />
+        </view>
+      </view>
+
+      <view class="field">
+        <text class="label">学生评语</text>
+        <textarea class="textarea" value="{{form.comment}}" data-field="comment" bindinput="onFieldInput"></textarea>
+      </view>
+      <view class="field">
+        <text class="label">主要问题（每行一条）</text>
+        <textarea class="textarea" value="{{form.problems}}" data-field="problems" bindinput="onFieldInput"></textarea>
+      </view>
+      <view class="field">
+        <text class="label">改进建议（每行一条）</text>
+        <textarea class="textarea" value="{{form.suggestions}}" data-field="suggestions" bindinput="onFieldInput"></textarea>
+      </view>
+
+      <button class="btn-primary save-button" loading="{{saving}}" disabled="{{saving}}" bindtap="saveReview">
+        {{reviewed ? '保存修改' : '确认复核并保存'}}
+      </button>
+    </view>
+
+    <view class="card">
+      <view class="section-title">AI 识别原文</view>
+      <view class="transcription">{{result.transcription || '暂无识别原文'}}</view>
+    </view>
+  </block>
+
+  <view wx:else class="card empty">
+    <view class="empty-title">这篇还没有批改结果</view>
+    <view class="small">返回批次页，点击“开始 AI 批改”。</view>
+  </view>
+</view>

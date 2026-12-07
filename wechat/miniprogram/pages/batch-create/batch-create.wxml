@@ -1,0 +1,59 @@
+<view class="page">
+  <view class="card intro-card">
+    <view class="title">先明确这次写什么</view>
+    <view class="muted small intro-copy">题目和核心要点决定漏点判定。识别后请一定人工核对。</view>
+    <button class="scan-btn" loading="{{parsing}}" disabled="{{parsing}}" bindtap="chooseQuestionPhoto">
+      {{parsing ? '正在识别试卷' : '拍照识别题目与要点'}}
+    </button>
+  </view>
+
+  <view class="card">
+    <view class="field first">
+      <text class="label">作文题目 *</text>
+      <input class="input" value="{{title}}" placeholder="如 Give new life to old things" bindinput="onTitleInput" />
+    </view>
+
+    <view class="two-col">
+      <view class="field">
+        <text class="label">默认班级</text>
+        <input class="input" value="{{className}}" placeholder="如 九二班" bindinput="onClassInput" />
+      </view>
+      <view class="field">
+        <text class="label">词数要求</text>
+        <input class="input" value="{{wordLimit}}" placeholder="如 100 词左右" bindinput="onWordInput" />
+      </view>
+    </view>
+
+    <view class="field">
+      <text class="label">文体</text>
+      <input class="input" value="{{format}}" placeholder="如 记叙文 / 书信" bindinput="onFormatInput" />
+    </view>
+
+    <view class="field">
+      <view class="row-between">
+        <text class="label point-label">本题核心要点 *</text>
+        <text class="muted small">漏一个要点会直接降档</text>
+      </view>
+      <view wx:for="{{points}}" wx:key="index" class="point-row">
+        <view class="point-no">{{index + 1}}</view>
+        <input
+          class="input grow"
+          value="{{item}}"
+          placeholder="填写一条必须写到的主要内容"
+          data-index="{{index}}"
+          bindinput="onPointInput"
+        />
+        <button class="remove-point" data-index="{{index}}" bindtap="removePoint">×</button>
+      </view>
+      <button class="add-point" bindtap="addPoint">＋ 再加一条要点</button>
+    </view>
+  </view>
+
+  <view class="notice fixed-notice">
+    点墨生成的是 AI 初评，最终成绩由教师确认。
+  </view>
+
+  <button class="btn-orange submit-btn" loading="{{submitting}}" disabled="{{submitting}}" bindtap="submit">
+    创建批次
+  </button>
+</view>

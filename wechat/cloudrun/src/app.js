@@ -1,0 +1,196 @@
+'use strict';
+
+const { authenticate } = require('./auth');
+const { parseQuestion } = require('./ai');
+const { uid, sendJson, readJsonBody, cleanText } = require('./util');
+const domain = require('./domain');
+
+function errorPayload(error) {
+  return {
+    ok: false,
+    error: cleanText(error && error.message || error || '操作失败', 1000)
+  };
+}
+
+function uploadPath(ownerKey, kind, batchId, ext) {
+  const safeKind = kind === 'essay' ? 'essay' : 'question';
+  const safeBatch = safeKind === 'essay' && batchId
+    ? `/${cleanText(batchId, 80).replace(/[^a-zA-Z0-9_-]/g, '')}`
+    : '';
+  const safeExt = ['jpg', 'jpeg', 'png', 'webp'].includes(ext) ? ext : 'jpg';
+  return `dianmo/users/${ownerKey.slice(0, 24)}/${safeKind}${safeBatch}/${uid()}.${safeExt}`;
+}
+
+function imageUrlAllowed(value) {
+  try {
+    const url = new URL(String(value || ''));
+    if (url.protocol !== 'https:' && !(process.env.DIANMO_TEST_MODE === '1' && url.protocol === 'http:')) {
+      return false;
+    }
+    const host = url.hostname.toLowerCase();
+    if (host.endsWith('.myqcloud.com') || host.endsWith('.qcloud.la') || host.endsWith('.tcb.qcloud.la')) {
+      return true;
+    }
+    if (process.env.DIANMO_TEST_MODE === '1' && ['127.0.0.1', 'localhost'].includes(host)) {
+      return true;
+    }
+    const allowed = String(process.env.DIANMO_IMAGE_HOSTS || '')
+      .split(/[\s,，;；]+/)
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean);
+    return allowed.some((item) => host === item || host.endsWith(`.${item}`));
+  } catch (_) {
+    return false;
+  }
+}
+
+function createHandler(store) {
+  return async function handler(req, res) {
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      return res.end();
+    }
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/api/health') {
+      return sendJson(res, 200, { ok: true, service: 'dianmo-cloudrun', at: new Date().toISOString() });
+    }
+
+    const auth = authenticate(req);
+    if (!auth.ok) return sendJson(res, 401, { ok: false, error: auth.error });
+
+    if (url.pathname === '/api/state') {
+      if (!auth.authorized) {
+        return sendJson(res, 200, {
+          ok: true,
+          me: {
+            authorized: false,
+            openid: auth.openid,
+            message: auth.error
+          },
+          batches: []
+        });
+      }
+      try {
+        const workspace = await store.read(auth.ownerKey);
+        return sendJson(res, 200, {
+          ok: true,
+          me: { authorized: true, openid: auth.openid },
+          batches: workspace.batches.map(domain.batchSummary)
+        });
+      } catch (error) {
+        return sendJson(res, 500, errorPayload(error));
+      }
+    }
+
+    if (!auth.authorized) {
+      return sendJson(res, 403, { ok: false, error: auth.error, code: 'NOT_INVITED' });
+    }
+
+    let body = {};
+    if (req.method !== 'GET') {
+      try {
+        body = await readJsonBody(req);
+      } catch (error) {
+        return sendJson(res, error.status || 400, errorPayload(error));
+      }
+    }
+
+    try {
+      if (url.pathname === '/api/upload/ticket' && req.method === 'POST') {
+        const kind = body.kind === 'essay' ? 'essay' : 'question';
+        if (kind === 'essay' && !body.batchId) {
+          throw Object.assign(new Error('上传作文前需要批次 ID'), { status: 400 });
+        }
+        const ext = cleanText(body.ext || 'jpg', 10).toLowerCase().replace(/[^a-z0-9]/g, '');
+        return sendJson(res, 200, {
+          ok: true,
+          path: uploadPath(auth.ownerKey, kind, body.batchId, ext)
+        });
+      }
+
+      if (url.pathname === '/api/question/parse' && req.method === 'POST') {
+        if (!imageUrlAllowed(body.imageUrl)) {
+          throw Object.assign(new Error('试卷图片地址无效'), { status: 400 });
+        }
+        const question = await parseQuestion(body.imageUrl);
+        return sendJson(res, 200, { ok: true, question });
+      }
+
+      if (url.pathname === '/api/batch/create' && req.method === 'POST') {
+        const created = await domain.createBatch(store, auth.ownerKey, body);
+        return sendJson(res, 200, { ok: true, batch: created.result });
+      }
+
+      if (url.pathname === '/api/batch/update' && req.method === 'POST') {
+        const updated = await domain.updateBatch(store, auth.ownerKey, body);
+        return sendJson(res, 200, { ok: true, batch: updated.result });
+      }
+
+      if (url.pathname === '/api/batch/delete' && req.method === 'POST') {
+        await domain.deleteBatch(store, auth.ownerKey, body.id);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (url.pathname === '/api/batch/get' && req.method === 'GET') {
+        const batch = await domain.getBatch(store, auth.ownerKey, url.searchParams.get('id'));
+        return sendJson(res, 200, { ok: true, batch });
+      }
+
+      if (url.pathname === '/api/essay/register' && req.method === 'POST') {
+        if (!imageUrlAllowed(body.imageUrl)) {
+          throw Object.assign(new Error('作文图片地址无效'), { status: 400 });
+        }
+        const registered = await domain.registerEssay(store, auth.ownerKey, body);
+        return sendJson(res, 200, {
+          ok: true,
+          essay: registered.result.essay,
+          duplicate: registered.result.duplicate
+        });
+      }
+
+      if (url.pathname === '/api/essay/delete' && req.method === 'POST') {
+        await domain.deleteEssay(store, auth.ownerKey, body);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (url.pathname === '/api/grade/start' && req.method === 'POST') {
+        const batch = await domain.startGrade(store, auth.ownerKey, body.batchId, body.imageUrls || {});
+        return sendJson(res, 200, { ok: true, batch });
+      }
+
+      if (url.pathname === '/api/grade/status' && req.method === 'GET') {
+        const batch = await domain.getGradeStatus(store, auth.ownerKey, url.searchParams.get('batchId'));
+        return sendJson(res, 200, { ok: true, batch });
+      }
+
+      if (url.pathname === '/api/review' && req.method === 'POST') {
+        const saved = await domain.saveReview(store, auth.ownerKey, body);
+        return sendJson(res, 200, { ok: true, essay: saved.result.essay });
+      }
+
+      if (url.pathname === '/api/export.csv' && req.method === 'POST') {
+        const exported = await domain.exportCsv(store, auth.ownerKey, body.id);
+        return sendJson(res, 200, { ok: true, filename: exported.filename, csv: exported.csv });
+      }
+
+      if (url.pathname === '/api/export.docx' && req.method === 'POST') {
+        const exported = await domain.exportDocx(store, auth.ownerKey, body.id);
+        return sendJson(res, 200, {
+          ok: true,
+          filename: exported.filename,
+          base64: exported.base64,
+          size: exported.size
+        });
+      }
+
+      return sendJson(res, 404, { ok: false, error: '接口不存在' });
+    } catch (error) {
+      return sendJson(res, error.status || 500, errorPayload(error));
+    }
+  };
+}
+
+module.exports = {
+  createHandler,
+  imageUrlAllowed
+};
