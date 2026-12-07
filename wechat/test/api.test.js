@@ -87,7 +87,6 @@ test('完整主流程：建批次、登记作文、异步批改、复核、导�
   const registered = await request('POST', '/api/essay/register', {
     batchId,
     fileId,
-    cloudPath: ticket.body.path,
     imageUrl: 'http://127.0.0.1:9999/test.jpg',
     fileName: '01_test.jpg'
   });

@@ -99,6 +99,7 @@ Page({
         await api.call('/api/essay/register', {
           batchId: this.data.id,
           fileId: uploaded.fileId,
+          cloudPath: uploaded.cloudPath,
           imageUrl,
           fileName: files[index].tempFilePath.split('/').pop() || '',
           crop: cropped.crop
