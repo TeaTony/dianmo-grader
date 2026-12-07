@@ -1,0 +1,12 @@
+{
+  "name": "suzhou-zhongkao-essay-grading",
+  "version": "1.4.3",
+  "private": true,
+  "description": "点墨 · 作文批改台（本地 Node 应用，零第三方依赖）",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

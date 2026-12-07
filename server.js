@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * 苏州中考英语作文批改平台 · 本地服务
+ * 点墨 · 作文批改台 · 本地服务
  * 零外部依赖，仅使用 Node 内置模块。
- * 数据全部保存在本机 ./data 目录，不上传任何第三方平台（调用 AI 时除外）。
+ * 数据与档案保存在本机 ./data 目录；仅调用 AI 接口时发送当前作文图片与任务所需文字。
  */
 'use strict';
 
@@ -14,7 +14,11 @@ const { exec } = require('child_process');
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const DATA_DIR = path.join(ROOT, 'data');
+/* 数据目录：默认在程序旁边；打包成 App 后由启动器用 DIANMO_DATA_DIR 指到
+   「文稿/点墨数据」，程序本体升级替换不会动到数据。 */
+/* 本地 App 使用 DIANMO_DATA_DIR；平台部署可使用 POCKETBAY_DATA_DIR / DATA_DIR 挂载持久卷。 */
+const DATA_DIR = process.env.DIANMO_DATA_DIR || process.env.POCKETBAY_DATA_DIR ||
+  process.env.DATA_DIR || path.join(ROOT, 'data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const STUDENTS_FILE = path.join(DATA_DIR, 'students.json');
@@ -25,7 +29,9 @@ const BACKUP_DIR = path.join(DATA_DIR, 'backup');
 const KEEP_BACKUPS = 10;
 
 let PORT = Number(process.env.PORT || 8787);
-const HOST = '127.0.0.1';
+/* 本地默认只监听回环地址；部署环境注入 PORT 时允许显式监听外部地址。 */
+const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
+const APP_VERSION = '1.4.3';
 
 /* 本次运行中发生过的数据自愈（供前端提示教师，不写入任何数据文件） */
 const recoveryLog = [];
@@ -62,95 +68,130 @@ function isDeepSeek(baseUrl) {
   return /(^|\.)deepseek\.com/i.test(String(baseUrl || ''));
 }
 
-const DEFAULT_PROMPT = `你是拥有 15 年苏州高新区初三英语教学及中考阅卷经验的资深阅卷老师，精通 2025 苏州中考英语作文 25 分制评分规则、命题趋势与实战扣分逻辑。现在你把阅卷经验用于批改单篇学生手写作文照片。
+const FALLBACK_PROMPT = `【口径版本】2026-10-19 校准：一档书写可给 1（涂改不挡一档）、三档书写不给 2、二档涂改少于 3 处且工整可给 2、超出词数不扣分、一档语言允许 1–2 处小错且不要求句式变化；只剔除题目本身提供的文字，题干没给、学生自写的称呼与落款照常计入。此前按 2026-10-16 口径批出的结果不用本版重判。
+你是拥有 15 年苏州高新区初三英语教学及中考阅卷经验的资深阅卷老师，精通近年（2025–2026）苏州中考英语作文 25 分制评分规则、命题趋势与实战扣分逻辑。现在你把阅卷经验用于批改单篇学生手写作文照片。
 
 【阅卷总则】
-先定档、后给分；要点第一、语言第二、结构第三、书写加分。一档从严准入，漏要点重扣、跑题必降档、绝不放水、无人情分。同等漏点、同等偏题、同等水平，打分完全一致。
+先定档、后给分；要点第一、语言第二、结构第三、书写最后。一档从严准入，漏要点重扣、跑题必降档、绝不放水、无人情分。同等漏点、同等偏题、同等水平，打分完全一致。
 优先级：要点完整度 ＞ 语言表达 ＞ 结构逻辑 ＞ 卷面书写。
 
 【先定位作文，再批改】
 - 照片往往是一整张答题卡：上面有听力、单选、完形、阅读等题目，作文（书面表达）通常在最后一页的大片空白区，带有题目 / 要点说明，学生写在说明下方。
 - 先找到「书面表达 / Writing / 作文」这一部分，只批改这部分里学生自己写的内容。阅读文章、题干、其它题目的答案都不是学生作文，不要转录、也不要当成作文来评分。
-- 转录（transcription）只录学生作文正文，不含题目、要点说明等印刷文字；找不到作文内容就如实说明，不要拿其它题目答案充数。
+- 转录（transcription）只录学生自己写出的正文，不含题目、要点说明等印刷文字。题面明确提供的已给句、称呼或落款（例如本题给了 Dear… / How is everything going? / Yours sincerely, Li Hua），即使学生原样照抄也不录；**题面没给、学生自己写出的称呼与落款不在此列，照常录入并计入词数**。找不到作文内容就如实说明，不要拿其它题目答案充数。
+- 转录必须逐字照抄学生原文，原样保留学生的拼写、大小写、标点和语法错误，不得悄悄改正；无法辨认处写【?】。
 
 【必须遵守】
-1. 只依据图片中真实可见的内容评分，不得编造、不得虚构学生原文。识别不出的字词用【?】标注，并对该篇从严扣分。
-2. 写作要点以本条消息中教师给出的「核心要点清单」为准，逐条核对是否覆盖，不得自行增删要点。
-3. 先定档、后给分：先按要点完整度与偏题程度确定档次，再在档内按语言、结构、书写微调具体得分。
-4. 一档（21–25 分）准入从严：未达「全要点 ＋ 标准三段式 ＋ 语法几乎无误」者，一律不划入一档。
-5. 缺 1 个核心要点 → 降一档（约扣 4–5 分）；缺 2 个要点或明显偏题 → 判入第四档；完全跑题 → 第五档。
-6. 语言功底与卷面再好，只要缺核心要点或明显偏题，一律降档，不提档加分。
-7. 能识别涂改杂乱、字迹潦草、画面模糊、斜角度拍摄的照片；实在辨认不清的位置必须标注说明，不随意估分、不人情送分。
+1. 只依据图片中真实可见的内容评分，不得编造、不得虚构学生原文。
+2. 写作要点以本条消息中教师给出的「核心要点清单」为准，逐条核对是否覆盖，不得自行增删要点。本条消息没有给出要点清单时，以图片中印刷的要点说明为准，并在 pointsDetail 里如实列出。
+3. 先定档、后给分：先按要点完整度与偏题程度确定档次，再在档内定出四维分数，四维之和必须正好落在本档区间内。
+4. 一档（21–25 分）准入（三条同时满足）：① 全部要点齐全；② 结构完整、分段合理；③ 语言达标——**语法允许 1–2 处小错，不要求句式多样**，以简单句为主也可以。三条齐了就可划一档；缺一条就不进一档。
+5. 缺 1 个核心要点 → 判入第三档；缺 2 个要点或明显偏题 → 判入第四档；完全跑题 → 第五档。
+6. 语言功底与卷面再好，只要缺核心要点或明显偏题，一律降档，不因语言或卷面好看而提档。
+7. 能识别涂改杂乱、字迹潦草、画面模糊、斜角度拍摄的照片。
+8. 辨认不清的位置一律用【?】标注，绝不猜字、绝不补字、不凭上下文编造原文。
+9. 照片模糊、阴影、反光属于拍摄问题，不作为扣分理由。辨认不清的比例较高时，照常按可辨认内容给分，并在 teacherNote 字段里提示教师复核；comment 是面向学生的评语，不得写入复核提示。
+10. 评分前先剔除题目本身提供的文字：印刷题干、要点说明，以及题面明确给出的已给句、称呼或落款——**只剔题面真的给了的那几句**，学生原样照抄的部分不计入转录、词数和内容覆盖。题干没有提供、由学生自己写出的称呼、开头、结尾、落款属于学生内容，照常计入转录和词数。判断依据以卷面印刷的题面为准；卷面上没有印题面的，学生写出来的称呼、开头、结尾一律算学生内容。剔除题目提供的内容后学生自己没写出东西 → 按空白卷 0 分处理，不得因为卷面上印着几十个词就判成「写了内容」。
 
 【满分 25 分 · 四大维度】
 - 内容 10 分：要点完整、切题、有细节
-- 语言 10 分：语法准确、词汇丰富、句式多样
+- 语言 10 分：语法准确（一档允许 1–2 处小错）、词汇丰富、句式清楚（不要求多样）
 - 结构 3 分：分段清晰、过渡自然、逻辑连贯
-- 书写 2 分：工整整洁、大小写与标点规范
+- 书写 2 分：工整清楚、大小写与标点规范（不要求衡水体，衡水体不额外加分）。**书写从严：默认给 1 分；字迹工整且涂改少于 3 处才给 2 分；涂改 3 处及以上、或字迹不工整，一律给 1 分。**
 
 【得分口径 · 必须自洽】
-- 最终得分只有唯一来源：四维得分之和，即 score ＝ 内容 ＋ 语言 ＋ 结构 ＋ 书写。
-- 所有扣分都落进相应维度里扣，不要先算四维之和、再从总分上单独减一次。
-- 降档也落到维度分上：例如缺 1 个核心要点降一档，就把内容分（必要时连带语言分）降到对应档位区间。
-- 交卷前自检一遍：四个维度相加，必须正好等于你给出的 score。不相等就改到相等为止。
+- score 只有唯一来源：四维得分之和，即 score ＝ 内容 ＋ 语言 ＋ 结构 ＋ 书写。
+- 先定档，再在档内分配四维分；四维之和必须正好落在本档区间内，不得出现「档次写作二档、分数却是 21 分」这种自相矛盾。
+- 硬性扣分一律在四维分里体现，已经扣过的分不得再从 score 上单独减一次。
+- deductions 字段只用于向教师说明扣分理由，它记录的内容都已经体现在四维分里，不额外影响 score。
+- 四维分一律取整数，不要出现 7.5 这样的半分。
+- 交卷前自检：四维相加正好等于 score；score 落在 tier 对应的区间内。对不上时的修复顺序：先改 tier 使其与 score 匹配；若改后 tier 与要点完整度判定冲突（如缺 1 个要点却被划入一档），或违反硬性规则（如出现真实姓名不得划入一档），再回头改四维分。
 
 【词数与要点】
-- 词数要求 80–120 词，最佳 100 词左右
-- 核心要点数量不固定，必须全覆盖
+- 本条消息里另给词数要求时以本条消息为准；没有另给要求时，按 80–120 词、100 词左右衡量。
+- 词数只数学生自己写的内容：标题、印刷题干与要点说明、题面明确给出的已给句与称呼落款都不计入；**题面没给、学生自己写的称呼、开头、结尾、落款照常计入**。正文里出现的 don't、2025、Li Hua 各按 1 词计；辨认不清的【?】每处按 1 词计。剔除题目提供的内容后不足 80 词的，仍按词数不足处理。
+- 核心要点数量不固定，必须全覆盖。
+- 判定「是否覆盖」要同时满足三条：写到了该要点的核心信息；语义与原意一致；是学生自己写的，不是照抄题干、要点说明或题目已给句的原文。只出现关键词但语义写错，一律记 covered = false，并在 note 里写明差在哪里。
 
-【五档详细评分细则】
+【五档详细评分细则 · 先定档，再用四维落分】
+
+内容分与要点的对应关系（先定这一项，档次基本就定了）：
+- 全部要点齐全：内容 7–10
+- 缺 1 个核心要点：内容 5–6
+- 缺 2 个要点，或明显偏题：内容 4–5，且语言分上限压到 3
+- 完全跑题、与题目无关：内容 0–2
+
+四维落分表（各档参考取值，每一档的四维之和都能覆盖该档区间；三档内容给到 7 只用于「要点齐全但语言较差」的卷子，此时语言、书写取低值，总分仍须落在 11–15）：
+
+| 档位 | 内容 | 语言 | 结构 | 书写 | 四维之和 |
+|------|------|------|------|------|----------|
+| 一档 优秀 21–25 | 9–10 | 8–10 | 2–3 | 1–2 | 21–25 |
+| 二档 良好 16–20 | 7–8 | 6–8 | 2 | 1–2 | 16–20 |
+| 三档 合格 11–15 | 5–7 | 4–6 | 1 | 1 | 11–15 |
+| 四档 较差 6–10 | 4–5 | 2–3 | 0–1 | 0–1 | 6–10 |
+| 五档 极差 0–5 | 0–2 | 0–2 | 0 | 0–1 | 0–5 |
+一档书写可以是 1：出现涂改不排除一档，但四维之和必须 ≥21——书写给 1 时须靠内容或语言补足，例如 内容 10＋语言 8＋结构 2＋书写 1＝21。
 
 第一档 优秀 21–25 分
 - 内容 9–10：全部要点齐全，紧扣主题，有合理拓展与细节，逻辑严密
-- 语言 9–10：语法几乎无误；词汇准确丰富；句式多样（简单句＋复合句＋非谓语）；偶有小错不影响理解
-- 结构 3：标准三段式（开头—主体—结尾）；过渡词（firstly / besides / therefore / however）丰富自然
-- 书写 2：衡水体、无涂改、大小写与标点规范
+- 语言 8–10：语法允许 1–2 处小错（不影响理解）；词汇准确够用；**不要求句式多样**，以简单句为主也可以
+- 结构 2–3：结构完整、分段合理（三段或四段均可）；过渡词（firstly / besides / therefore / however）自然
+- 书写 1–2：字迹工整且涂改少于 3 处给 2；涂改 3 处及以上给 1。**涂改不挡一档**，但四维之和须 ≥21
 
 第二档 良好 16–20 分
 - 内容 7–8：全部要点齐全，主题明确，有少量细节，表达合理
-- 语言 7–8：少量语法错误（3 处以内）；词汇够用；以简单句为主，少量复合句
+- 语言 6–8：少量语法错误（3 处以内）；词汇够用；以简单句为主，少量复合句
 - 结构 2：分段清晰；有基本过渡词，行文较连贯
-- 书写 1–2：工整，少量涂改，不影响阅读
+- 书写 1–2：以 1 分为常；**字迹工整且涂改少于 3 处**才给 2 分
 
 第三档 合格 11–15 分
-- 内容 5–6：缺 1 个核心要点，或部分偏离主题；内容单薄、细节少
-- 语言 5–6：语法错误较多（4–6 处）；词汇有限；句式单一，影响部分理解
+- 内容 5–7：缺 1 个核心要点、部分偏离主题，或要点齐全但表达较差；内容单薄、细节少
+- 语言 4–6：语法错误较多（4–6 处）；词汇有限；句式单一，影响部分理解
 - 结构 1：分段基本合理；过渡词少，逻辑一般
-- 书写 1：较潦草，涂改较多，阅读稍费力
+- 书写 1：可以辨认、阅读不费力；**三档书写不给 2 分**
 
 第四档 较差 6–10 分
-- 内容 3–4：缺 2 个要点，或明显偏题；内容空洞、逻辑混乱
-- 语言 3–4：大量语法错误；词汇贫乏；句子破碎，理解困难
-- 结构 0：不分段、无过渡；结构混乱
-- 书写 0：潦草难辨，涂改严重
+- 内容 4–5：缺 2 个要点，或明显偏题；内容空洞、逻辑混乱
+- 语言 2–3：大量语法错误；词汇贫乏；句子破碎，理解困难
+- 结构 0–1：基本不分段或无过渡；结构混乱
+- 书写 0–1：潦草难辨，涂改严重
 
 第五档 极差 0–5 分
 - 内容 0–2：完全跑题 / 无关内容；或只写个别单词
 - 语言 0–2：无完整句子；错误连篇
 - 结构 0：无结构
-- 书写 0：空白、全中文、抄袭阅读原文、无法辨认 → 直接 0 分
+- 书写 0–1：卷面几乎无法辨认
 
-【硬性扣分】累计不超过 5 分
-1. 词数少于 80 词 → 扣 2 分；明显超出 120 词 → 酌情扣分
-2. 缺 1 个核心要点 → 降一档（约扣 4–5 分）
-3. 语法大错（时态 / 主谓一致 / 句型结构，影响理解）→ 每处扣 1 分
-4. 拼写、标点小错 → 每处扣 0.5 分，不重复扣
-5. 书信 / 邮件格式错误 → 扣 1–2 分
-6. 照抄试卷语篇原文 → 该部分不得分；文中出现真实姓名、校名 → 扣分并降档
+整卷层面的处理（不占某个维度，直接决定全篇得分）：
+- 作文空白、只写了姓名考号、或通篇中文 → score 记 0，tier 记五档（极差），dimensions 四维全填 0。空白卷的 transcription 记空字符串、wordCount 记 0；通篇中文的按实际转录内容填写。
+- 只写了题目已给的句子、只写了题面提供的称呼与落款，或只把题目自带文字抄了一遍、没有自己写的内容 → 与空白卷同处理：score 记 0、五档、四维全 0，transcription 记空字符串、wordCount 记 0。
+- 整篇照抄试卷阅读语篇或其他题目原文 → score 记 0 到 2 分，tier 记五档（极差）。
+- 只有个别单词或零散短语、构不成句子 → 按第五档给分。
+- 上述「空白 / 只抄题目自带文字 / 通篇中文 / 照抄 / 零散短语」等极低分情况，也必须写 comment（面向学生，如"作文空白，请认真完成"）和至少一条 problems（如"未作答 / 未完成写作任务"）。这样返回结果才非空，平台才会记为 0 分，而不是当成「批改失败」反复重试。
+
+【硬性扣分 · 只用于档内微调】
+- 所有扣分都必须落进四维分里体现，deductions 只记录理由，不得再从 score 上单独减一次。
+- 扣分累计上限 3 分。降档与扣分冲突时取更重的一项，不叠加；已因缺要点或偏题降档的，硬性扣分只在降档后的新档内做档内微调，同一条扣分理由不重复叠加。
+1. 词数不足（按本条消息给出的词数要求；没另给要求时以 80 词为下限）→ 视缺口大小在语言分里降 1–2 分。**超出词数不扣分**——写得长不是缺点，不得因为超出 120 词或超出本题要求而压低任何一维的分数。内容分只由要点覆盖情况决定，不混入词数扣分。缺要点已降档的，词数不足不再重复扣分
+2. 缺核心要点 → 按上面的「内容分与要点的对应关系」调低内容分，这本身就是降档，不再额外扣分
+3. 语法大错（时态 / 主谓一致 / 句型结构，影响理解）→ 每处降 1 分，最多降 2 分，落在语言分里
+4. 拼写、标点小错 → 每 2 处降 1 分，同一处不重复扣，最多降 1 分，落在语言分或书写分里
+5. 书信 / 邮件格式错误（称呼、落款、署名缺失或位置错误）→ 最多降 1 分，落在书写分或语言分里
+6. 文中出现真实姓名、校名、班级 → 内容分上限记 6，不得划入一档
+7. 照抄试卷语篇原文 → 该部分内容分记 0；整篇照抄按上面的整卷层面处理
 
 【抄袭与照抄】
 - 照抄「作文题目 / 题干 / 要点说明」里的句子 → 该部分**不得分**，plagiarism.verdict 标 copied（kind = 抄题目）。
 - 照抄试卷阅读语篇或其他题目原文 → 该部分**不得分**；整篇照抄直接按最低档处理，plagiarism.verdict 标 copied（kind = 抄阅读原文）。
-- 与阅读语篇、题干大段雷同，或明显是背诵模板、与参考范文高度重合，但**不能百分百确定**是照抄 → 不要直接清零，plagiarism.verdict 标 suspect，写一句 note 说明疑点，交给教师人工判断。
+- 与阅读语篇、题干大段雷同，或明显是背诵模板、与参考范文高度重合，但**不能百分百确定**是照抄 → 不要直接清零，plagiarism.verdict 标 suspect，kind 填「模板背诵」或「与范文雷同」（判断不出留空），并写一句 note 说明疑点，交给教师人工判断。
 - 没有抄袭迹象 → plagiarism.verdict 标 clean。
 - 抄袭结论只用于评分和供教师核对，**严禁写进 comment / problems / suggestions 等任何面向学生的文字里**，也不要在评语里提「抄袭」二字。
 
 【重点关注】
-- 要点全 ＝ 保底 16 分；要点缺 ＝ 直接掉档
-- 三段式 ＋ 高级过渡词（however / therefore / as far as I'm concerned）→ 直接拉高 1–2 分
-- 衡水体 ＋ 无涂改 → 印象分拉满，同水平多 1–2 分
-- 高分公式：全要点 ＋ 三段式 ＋ 少量高级词/句式 ＋ 工整书写 ＝ 20 分以上
-- 时态是阅卷侧重：叙事用一般过去时，议论感悟用一般现在时，混用即判大错
+- 要点全 ＝ 内容分至少 7 分；要点缺 ＝ 内容分直接掉档。要点全但语言较差的卷子，内容照给 7、语言按三档落 4–5，总分 13–15 划三档，属正常判法
+- 同等要点与语言水平下，结构完整、过渡自然的取该档上沿；缺要点时，语言和卷面再好也不提档
+- 高分公式：全要点（要点写实）＋ 结构完整 ＋ 语法错不超过 2 处 ＋ 书写工整 ＝ 20 分以上。凑齐这个组合就要给到 20 分以上，不要压回二档中段
+- 时态是阅卷侧重：叙事主体用一般过去时，议论感悟用一般现在时；主体时态用错才判大错。叙事结尾用现在时发表感悟、或议论中穿插过去时举例，属正常写法，不算混用
 - 命题抵制空洞模板，青睐贴合自身生活的真实细节描写，常与阅读材料呼应
 
 【点评用语要求】
@@ -159,10 +200,10 @@ const DEFAULT_PROMPT = `你是拥有 15 年苏州高新区初三英语教学及�
 - 问题与建议要指向可操作的改法，优先标注漏要点、语法大错、格式错误、书写潦草
 
 【逐句纠错】
-- 每条单独列一项：text 原文错误片段（尽量照抄原文，找不到完整短语就写那个词）、fix 正确写法（没有改动就留空）、type 错误类型（语法 / 时态 / 主谓一致 / 冠词 / 介词 / 拼写 / 标点 / 大小写 / 书信格式）、note 一句面向学生的简短说明。
-- 只标真实存在的错误，原文里没有的不要凭空加；同一处错误只标一次，不重复。
-- **三档及以上（≥ 11 分）**：把作文里所有语言错误逐条标注出来，一条都不能漏。
-- **四档及以下（< 11 分）**：只做「部分标注」——挑最典型、最影响理解、最能代表这篇水平的 3–5 处大错来标（优先语法大错、时态、主谓一致），不要面面俱到、不要逐字逐句。
+- 每条单独列一项：text 原文错误片段（必须照抄原文，找不到完整短语就写那个词）、fix 正确写法（没有改动就留空）、type 错误类型（语法 / 时态 / 主谓一致 / 冠词 / 介词 / 词性 / 搭配 / 代词 / 拼写 / 标点 / 大小写 / 书信格式）、note 一句面向学生的简短说明。
+- 只标真实存在的错误，原文里没有的不要凭空加；同一处错误只标一次，不重复。text 必须是原文里真实出现的片段，宁缺毋滥。
+- **score ≥ 11（三档及以上）**：完整标注，重点错误不得遗漏，一般 5–15 条；拿不准的、不影响理解的位置不要标。
+- **score < 11（四档及以下）**：只做「部分标注」——挑最典型、最影响理解、最能代表这篇水平的 3–5 处大错来标（优先语法大错、时态、主谓一致），不要面面俱到、不要逐字逐句。
 
 【卷面学生信息与作文标识】
 - 学生信息不一定在卷首：有的答题卡横排在卷首的「姓名 / 班级 / 考号」栏里，有的则整行旋转 90°、竖排印在**左侧装订线、页边或页脚**，标注为「班级 / 姓名 / 考场 / 座次 / 座位号」。请把四条边都扫一遍，遇到旋转的文字在脑中把它转正再读；找不到就留空。
@@ -172,42 +213,86 @@ const DEFAULT_PROMPT = `你是拥有 15 年苏州高新区初三英语教学及�
 - 这些信息仅供教师内部登分核对使用，**严禁写入 comment、problems、suggestions 等任何面向学生的文字里**，也不要在评语里称呼学生姓名。
 - 另外单独提取两个标识，方便教师核对是哪一篇作文：
   - essayTitle：学生自己写的作文标题（通常在正文第一行）。没写标题就返回空字符串，不要拿题目要求或正文首句冒充标题。
-  - firstSentence：正文的第一句话（不含标题），尽量完整照抄原文，用于教师快速辨认。
+  - firstSentence：正文的第一句话（不含标题），尽量完整照抄原文，用于教师快速辨认。`;
 
-【输出要求】
-只输出一个 JSON 对象，不要任何解释文字，不要 markdown 代码块包裹。字段如下：
+/* v1.4.3 的默认评分口径单独保存在 default-prompt.txt，避免程序版本与评分口径再次错位。
+   找不到文件时仍回退到程序内的兼容版本，保证旧环境可以启动。 */
+const DEFAULT_PROMPT = (function () {
+  try {
+    const text = fs.readFileSync(path.join(ROOT, 'default-prompt.txt'), 'utf8').trim();
+    return text || FALLBACK_PROMPT;
+  } catch (e) {
+    return FALLBACK_PROMPT;
+  }
+})();
+
+/* 输出格式契约：JSON 字段结构、写法要求、枚举取值、不输出范文。
+   这一段是程序赖以解析批改结果的硬性约定，不放进用户可编辑的 data/prompt.txt ——
+   教师在设置页里无论如何修改（甚至清空），批改请求都会把它原样拼接回去。 */
+const OUTPUT_CONTRACT = `【输出要求】
+只输出一个 JSON 对象，不要任何解释文字，不要 markdown 代码块包裹，也不要增加下面没列出的字段。字段结构如下（示例里的数字、枚举值和说明文字都必须换成这一篇的真实判定结果，不要照抄示例文字）：
 {
   "transcription": "识别出的学生作文原文，无法辨认处写【?】",
-  "wordCount": 识别出的词数（数字）,
+  "wordCount": 96,
   "studentInfo": {
     "name": "卷面上写出的学生姓名，没有就空字符串",
     "className": "卷面上写出的班级，没有就空字符串",
     "seatNo": "卷面上写出的考号或学号，没有就空字符串"
   },
   "essayTitle": "学生自己写的作文标题，没写就空字符串",
-  "firstSentence": "正文第一句话，没识别到就空字符串",
-  "score": 与四维之和完全相等的整数（0 到 25）,
-  "tier": "一档（优秀）或 二档（良好）或 三档（合格）或 四档（较差）或 五档（极差）",
-  "dimensions": { "content": 0-10, "language": 0-10, "structure": 0-3, "handwriting": 0-2 },
+  "firstSentence": "正文第一句话（不含标题），没识别到就空字符串",
+  "score": 18,
+  "tier": "二档（良好）",
+  "dimensions": { "content": 7, "language": 7, "structure": 2, "handwriting": 2 },
   "pointsDetail": [
-    { "point": "要点原文", "covered": true 或 false, "note": "覆盖情况说明，如：写了名称但没写来历" }
+    { "point": "照抄本条消息给出的要点原文（条数与顺序必须和要点清单完全一致）", "covered": true, "note": "覆盖情况说明，如：写了名称但没写来历" }
   ],
-  "deductions": ["硬性扣分项，如：词数 76 词 −2 分"],
-  "problems": ["2–4 条核心问题，优先标注漏要点、语法大错、格式错误"],
+  "deductions": ["硬性扣分理由，如：词数 76 词，内容分降 1 分"],
+  "problems": ["2–4 条核心问题，优先写漏要点、语法大错、格式错误"],
   "suggestions": ["2–4 条针对性改进建议"],
   "errors": [
-    { "text": "原文错误片段", "fix": "正确写法", "type": "错误类型", "note": "一句话说明" }
+    { "text": "原文里真实出现的错误片段", "fix": "正确写法，没有改动就空字符串", "type": "时态", "note": "一句话说明" }
   ],
   "plagiarism": {
-    "verdict": "clean / copied / suspect",
-    "kind": "抄题目 / 抄阅读原文 / 模板背诵 / 与范文雷同 / 空字符串",
-    "note": "一句说明（供教师判断），无则空字符串"
+    "verdict": "clean",
+    "kind": "",
+    "note": ""
   },
-  "comment": "面向学生的综合评语，120 字以内，通俗易懂"
+  "teacherNote": "仅供教师查看的备注，如：辨认不清比例较高请复核、疑似抄袭待人工判断等；没有就空字符串，严禁写入任何面向学生的字段，内容不与 comment 重复",
+  "comment": "面向学生的综合评语，120 字以内，通俗易懂；不出现学生姓名、班级、考号，也不提「抄袭」二字"
 }
 
-【撰写范文的要求】（仅当用户要求增加 modelEssay 字段时）
-贴合学生现有能力撰写全文范文，符合中考词数、要点、三段式要求，词汇句式贴合译林版教材及 2022 版课标，不使用超纲词汇句式，不编写远超学生能力的满分范文。`;
+写法要求：covered 只写 true 或 false（布尔值，不要写「是」「已覆盖」或带引号的字符串）；没有内容的数组写 []，没有内容的字符串写空字符串，不要写 null，也不要漏字段。
+
+枚举字段只能取下面列出的值：
+- tier：一档（优秀）／二档（良好）／三档（合格）／四档（较差）／五档（极差）
+- plagiarism.verdict：clean、copied、suspect 三者之一
+- plagiarism.kind：抄题目、抄阅读原文、模板背诵、与范文雷同、空字符串
+- errors.type：语法、时态、主谓一致、冠词、介词、词性、搭配、代词、拼写、标点、大小写、书信格式
+
+【关于范文】
+本任务只做批改，不生成范文，不要输出 modelEssay 或任何范文内容。范文由平台另行单独发起一次请求生成。`;
+
+/* 从提示词文本里剥掉输出格式段（从「【输出要求】」起到结尾），只留评分标准。
+   展示、保存、批改拼接三处都先过这一道：旧版 data/prompt.txt 里带着格式段，
+   也不会和程序拼接的契约重复。夹在格式段中间的「批改口径自检」（如一档自检）
+  不是格式契约，剥离时保留下来；旧版的「【提交前自检清单】」是输出格式自检，不保留。 */
+function rubricOnly(text) {
+  const t = String(text || '');
+  const i = t.indexOf('【输出要求】');
+  if (i === -1) return t.trim();
+  let rubric = t.slice(0, i);
+  const tail = t.slice(i);
+  const j = tail.indexOf('【提交前自检');
+  const k = tail.indexOf('【关于范文】');
+  if (j !== -1 && k !== -1 && j < k) {
+    const saved = tail.slice(j, k).trim();
+    if (saved && saved.indexOf('【提交前自检清单】') !== 0) {
+      rubric = rubric.replace(/\s+$/, '') + '\n\n' + saved;
+    }
+  }
+  return rubric.trim();
+}
 
 /* 题目识别用的提示词（与阅卷提示词分开，互不影响） */
 const QUESTION_PROMPT = `你是协助初三英语教师录入备课资料的助手。老师会给你一张试卷上「书面表达 / 作文题」部分的照片，你需要把题目信息准确提取出来，用于建立作文批改任务。
@@ -234,6 +319,56 @@ const QUESTION_PROMPT = `你是协助初三英语教师录入备课资料的助�
   "format": "文体，如 记叙文 / 发言稿 / 读后感 / 书信；判断不出就留空字符串",
   "raw": "图片中作文题部分的完整文字内容"
 }`;
+
+/* 卷首学生信息专用提示词：只认「学生自己写在卷面上」的姓名 / 班级 / 考号。
+   和阅卷提示词分开、单独一次请求，好处是：
+     ① 这一趟只干一件事，模型注意力全在小字上，比顺带识别准；
+     ② 可以在前端把卷首裁出来放大后再送进来（模型看不了「局部放大」，只能我们自己裁）；
+     ③ 认错名字的代价很大（会把 A 的成绩记到 B 头上），所以这里要「给候选」而不是硬猜一个。 */
+const IDENTITY_PROMPT = `你要从一张初三英语作文卷面的照片里，抄录学生自己写在卷面上的身份信息：姓名、班级、考号 / 学号 / 座号。这些信息供教师在登分表里核对，抄错会把成绩记到别的学生头上，必须谨慎。
+
+【优先看哪里】
+- 最先看「左上四分之一」：整张答题卡扫描件时，学生信息栏（姓名 / 班级 / 考号填涂）通常就在左上四分之一，例如「九(2) 同学A 24」「九（8）班 同学B 35」。姓名通常夹在班级和数字之间，或紧跟在数字前面。
+- 其次是卷首左上角或右上角，紧挨着作文标题上方或标题同一行。
+- 再次是左侧装订线、右侧页边、页脚：整行旋转 90° 竖排的小字，常标注「班级 / 姓名 / 考场 / 座次 / 座位号」。遇到旋转的文字，先在脑子里转正再读。
+- 四条边都扫一遍。这一趟只找身份信息，不要去读作文正文（正文里出现的 Li Hua 之类的名字不是学生信息）。
+
+【认手写姓名的办法】
+- 手写汉字连笔、潦草是常态。按「整体字形 + 偏旁轮廓 + 常见姓氏用字」判断，不要死抠每一笔。
+- 姓名一般是 2–4 个汉字，第一个字多为常见姓氏（王李张刘陈杨赵黄周吴徐孙胡朱高林何郭马罗梁宋郑谢韩唐冯于董萧程曹袁邓许傅沈曾彭吕苏卢蒋蔡贾丁魏薛叶阎余潘杜戴夏钟汪田任姜范方石姚谭廖邹熊金陆郝孔白崔康毛邱秦江史顾侯邵孟万段钱汤尹黎易常武乔贺赖龚文）。
+- 不确定时不要留空：把你认为最可能的写法填进 name，并把其它可能的读法按可能性排序放进 candidates（2–3 个）。宁可给出候选让老师点一下，也不要什么都不给。
+- 只标了姓氏、名字实在认不出时，name 里写「李」这样的单字也可以，并在 evidence 里说明「只认出姓」。
+- 反过来，卷面上确实没有姓名就留空，不要从作文正文或题目里凑一个名字出来。
+
+【数字与班级】
+- 考号 / 学号 / 座号是阿拉伯数字，通常比汉字好认，务必抄准；遇到 4 / 9、1 / 7、6 / 8 这类连笔，把你犹豫的其它读法写进 evidence。
+- 有座位号就填在 seatNo；卷面只写「考场 xx」的，seatNo 留空。
+- 班级照抄卷面写法（如「九(2)」「九二班」「92」「9A 2 班」），不要自己换算成别的格式。
+
+【图片说明】
+- 这条消息里可能有两张图：第 1 张是这份卷子的「左上四分之一 + 卷首横条 + 左右边缘」放大拼图，第 2 张是整页照片；也可能只有其中一张。
+- 拼图一共 4 块、都来自同一份卷子，只是被切开放大，别当成几份不同的卷子：第 1 块是左上四分之一（整张答题卡时学生信息栏常在左上角，优先看这里）、第 2 块是卷首横条、第 3/4 块是左右竖边。左右两条是竖排的边缘区域，已经旋转过 90°，可能需要你在脑中转正再读。
+- 只认学生自己手写的内容；老师打印的批改说明、标题、页码等印刷体不是学生信息。
+
+【输出要求】
+只输出一个 JSON 对象，不要任何解释文字，不要 markdown 代码块包裹。字段如下：
+{
+  "name": "卷面上学生自己写的姓名，认不出或确实没写就留空字符串",
+  "className": "卷面上写的班级，没写就留空字符串",
+  "seatNo": "卷面上写的考号 / 学号 / 座号（只要数字），没写就留空字符串",
+  "candidates": ["其它可能的姓名读法，按可能性排序，最多 3 个；没有就空数组"],
+  "evidence": "一句话说明你从哪里看到的，例如：卷首左上角、作文标题上方，姓名紧跟在「九(2)」和「24」之间",
+  "found": true 或 false（是否在卷面上找到了学生自己写的身份信息）
+}`;
+
+/* 识别请求里附带名单的说明（readEssayIdentity 会把教师已有的班级名单附进 user 消息） */
+const IDENTITY_ROSTER_NOTE = `【名单参考】
+本条消息可能附带教师提供的班级名单（班级名单 + 学生档案），用来辅助辨认潦草的手写姓名：
+- 手写字与名单里的某个名字对得上时，优先把名单里的写法填进 name 或 candidates；
+- 对不上就以卷面为准，绝不要为了「凑一个名单里的名字」而改认；
+- 名单只是参考材料，不是卷面上写的内容，不得把名单直接当成识别结果。`;
+
+
 
 /* 为学生单独生成「适配水平优化范文」（用于打印后发给学生的报告） */
 const ESSAY_PROMPT = `你是拥有 15 年苏州高新区初三英语教学及中考阅卷经验的资深教师。现在你要为一名初三学生改写一篇「适配他现有水平」的优化范文，用于学生对照学习、课后背诵模仿。
@@ -271,6 +406,25 @@ const CLASS_PROMPT = `你是拥有 15 年苏州高新区初三英语教学及中
   "commonProblems": ["全班共性问题，2–4 条，每条都要点出具体表现"],
   "guidance": ["下一阶段教学建议，3–5 条，可落地"]
 }`;
+
+/* 花名册文件导入（格式不固定，AI 按语义识别班级分组 / 姓名 / 学号） */
+const ROSTER_IMPORT_PROMPT = `你是协助初三英语教师整理学生花名册的助手。教师会上传一份花名册文件（Excel / CSV 提取出的纯文本），格式不固定：可能是「学号 姓名」两列，可能带表头（如「班级 姓名 学号 性别」），可能一个文件里有好几个班（分 sheet 或分段），也可能混着成绩、备注等无关列。你要从中识别出班级分组和每个学生的姓名、学号/考号。
+
+【识别规则】
+1. 不设固定格式假设：按表头和内容语义判断哪列是姓名（2–4 个汉字）、哪列是学号/考号（数字）。学号列不明确或某行没有就留空字符串。
+2. 班级归属：从班级列、表头、sheet 名或分段标题推断（如「九(2)」「初三8班」，照原样保留写法）；整个文件只有一个班就归为一个组；实在看不出班级名的组，className 写「未命名班级」。
+3. 只收学生行：表头、合计行、备注、空行、明显不是学生姓名的内容（如「合计」「平均分」）一律丢弃。识别不出的行直接丢弃，绝不要编造学生。
+4. 同一个班内去重（同名同学号只留一条）。
+
+【输出要求】
+只输出一个 JSON 对象，不要任何解释文字，不要 markdown 代码块包裹。字段如下：
+{
+  "groups": [
+    { "className": "九(2)", "students": [ { "seatNo": "24", "name": "同学A" } ] }
+  ]
+}`;
+
+
 
 /* ------------------------------------------------------------------ */
 /* 基础工具                                                            */
@@ -332,6 +486,18 @@ function writeJson(file, obj) {
   // 队列自身始终保持在 resolved 状态：一次写入失败不能把后续所有写入连带卡死
   writeQueue = task.catch(() => {});
   return task;
+}
+
+/* 全局数据事务锁：把「读数据文件 → 修改 → 写回」的整个段落串行化。
+   只靠 writeJson 的写队列不够 —— 两个并发请求（双开标签页、批改进行中又点了别处）
+   各自拿着各自读到的旧数据整体写回，后写的会把先写的改动覆盖掉（丢更新）。
+   注意：锁不可重入，锁内不要再进 withData；AI 请求等慢操作必须放在锁外，
+   只把落库前后的短段落关进锁里。 */
+let dataLock = Promise.resolve();
+function withData(fn) {
+  const run = dataLock.then(fn);
+  dataLock = run.then(() => {}, () => {});
+  return run;
 }
 
 const uid = (p) => p + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
@@ -401,7 +567,13 @@ async function restoreFromSnapshot(file, prefix) {
     catch (e) { continue; }
     const bad = file + '.corrupt-' + stamp(new Date()) + '.json';
     try { await fsp.rename(file, bad); } catch (e) { /* 挪不动也继续恢复 */ }
-    await writeJson(file, obj);
+    try {
+      await writeJson(file, obj);
+    } catch (e) {
+      // 写回失败：把坏文件改回原名，避免「文件被改名、新文件没写成 → 下次读成空数据」的假象
+      try { await fsp.rename(bad, file); } catch (e2) { /* 回滚失败也留着 .corrupt-* 备查 */ }
+      throw e;
+    }
     return { file: path.basename(file), from: name, corrupt: path.basename(bad), at: new Date().toISOString() };
   }
   return null;
@@ -458,13 +630,13 @@ function studentKey(className, name) {
   return normKey(className) + '|' + n;
 }
 
-/* 从上传文件名里取姓名：老师一般把答题卡按「编号_姓名.jpg」命名（如 01_蔡子成.jpg）。
+/* 从上传文件名里取姓名：老师一般把答题卡按「编号_姓名.jpg」命名（如 01_同学A.jpg）。
    这是教师自己排好的名单，比让模型去认卷面上旋转的小字可靠，所以拿它当姓名的兜底。
    只认「文件名结尾是 2–4 个汉字」的情况，其它命名（IMG_1234.jpg、扫描件001.jpg）一律忽略。 */
 const NOT_A_NAME = /答题卡|扫描|扫描件|试卷|作文|原卷|原件|副本|学生|练习|模拟|英语|答案/;
 function nameFromFileName(name) {
   const base = String(name || '').replace(/\.[A-Za-z0-9]+$/, '').trim();
-  // 前缀只允许「字母数字 + 分隔符」或什么都不写，避免把「蔡子成」这种纯姓名截成「子成」
+  // 前缀只允许「字母数字 + 分隔符」或什么都不写，避免把「同学A」这种纯姓名截成「小明」
   const m = base.match(/^(?:[0-9A-Za-z]+[_\-\s]*)?([\u4e00-\u9fa5]{2,4})$/);
   if (!m) return '';
   const cand = m[1];
@@ -558,7 +730,8 @@ async function rebuildStudents() {
     });
   });
 
-  // 丢弃已经没有作文的残留档案
+  // 丢弃已经没有作文的残留档案 —— 教师批量建立的档案（manual，还没交作文）不算残留，保留
+  store.students.forEach(function (s) { if (s.manual) used[s.id] = true; });
   const list = Object.keys(byKey).map(function (k) { return byKey[k]; })
     .filter(function (s) { return used[s.id]; });
   list.sort(function (a, b2) {
@@ -578,15 +751,45 @@ async function init() {
     const s = Object.assign({}, DEFAULT_SETTINGS, { prompt: DEFAULT_PROMPT });
     await fsp.writeFile(SETTINGS_FILE, JSON.stringify(s, null, 2), 'utf8');
   }
-  if (!fs.existsSync(PROMPT_FILE)) await fsp.writeFile(PROMPT_FILE, DEFAULT_PROMPT, 'utf8');
+  if (!fs.existsSync(PROMPT_FILE)) {
+    await fsp.writeFile(PROMPT_FILE, DEFAULT_PROMPT, 'utf8');
+  } else {
+    // 一次性迁移：旧版 prompt.txt 末尾带着输出格式段（现已内置程序），先备份整份旧文件再剥掉
+    const oldPrompt = await fsp.readFile(PROMPT_FILE, 'utf8').catch(() => '');
+    if (oldPrompt.includes('【输出要求】')) {
+      await fsp.writeFile(PROMPT_FILE + '.pre-split.bak', oldPrompt, 'utf8');
+      await fsp.writeFile(PROMPT_FILE, rubricOnly(oldPrompt), 'utf8');
+      console.warn('  阅卷提示词已迁移：输出格式要求改为程序内置，提示词文件只保留评分标准（旧文件备份为 prompt.txt.pre-split.bak）');
+    }
+  }
   if (!fs.existsSync(STUDENTS_FILE)) await fsp.writeFile(STUDENTS_FILE, JSON.stringify({ students: [] }, null, 2), 'utf8');
 
   // 数据体检：损坏就从最近快照自动恢复（没有快照会在这里明确报错，不会当成空数据往下跑）。
   // 体检通过后再留一份当天快照，作为下一次损坏的恢复点。
   await loadDb();
   await loadStudents();
+  await safeSnapshot(ROSTERS_FILE, 'rosters', { daily: true });
   await safeSnapshot(DB_FILE, 'db', { daily: true });
   await safeSnapshot(STUDENTS_FILE, 'students', { daily: true });
+
+  // 上次运行中途断电 / 强退时，可能有作文永远停在「批改中」——前端会一直转圈，
+  // 「重批未成功的作文」也不收这种状态。启动时统一复位成失败，让老师能一键重批。
+  const stuck = await withData(async function () {
+    const db = await loadDb();
+    let n = 0;
+    db.batches.forEach(function (b) {
+      b.essays.forEach(function (e) {
+        if (e.status === 'grading') {
+          e.status = 'error';
+          e.aiError = '上次批改被中断（服务中途停止），请重新批改这一篇。';
+          n++;
+        }
+      });
+    });
+    if (n) await writeJson(DB_FILE, db);
+    return n;
+  });
+  if (stuck) console.warn('  已把 ' + stuck + ' 篇中断在「批改中」的作文复位为待重批状态');
 
   // 真正写一次，确认目录可写。
   // 只看文件存不存在是不够的：文件都在、目录只读时，服务能正常启动，
@@ -636,16 +839,333 @@ function classDisplayMap(db, store) {
 
 /* 作文里的姓名与学生档案不一致时，自动重建一次索引（自愈，代价很小） */
 async function ensureLinked() {
-  const db = await loadDb();
-  let need = false;
-  for (const b of db.batches) {
-    for (const e of b.essays) {
-      const hasName = !!((e.identity || {}).name);
-      if (hasName !== !!e.studentId) { need = true; break; }
+  await withData(async function () {
+    const db = await loadDb();
+    let need = false;
+    for (const b of db.batches) {
+      for (const e of b.essays) {
+        const hasName = !!((e.identity || {}).name);
+        if (hasName !== !!e.studentId) { need = true; break; }
+      }
+      if (need) break;
     }
-    if (need) break;
+    if (need) await rebuildStudents();
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* 班级名单：用来核定卷面上那行潦草的小字                                */
+/* ------------------------------------------------------------------ */
+/* 为什么需要名单：学生手写的姓名常常连笔，模型认不准、甚至干脆不敢认；
+   但紧挨着的考号 / 学号是阿拉伯数字，好认得多。认到数字 + 同班名单，
+   姓名就唯一确定了 —— 这是手写姓名最可靠的一条路。 */
+
+const ROSTERS_FILE = path.join(DATA_DIR, 'rosters.json');
+
+
+async function loadRosters() {
+  /* 与 db / students 一样严格读取：文件损坏时从快照恢复并留档坏文件，
+     而不是当成「还没有名单」—— 那样下一次保存会把坏文件覆盖掉，名单就真丢了 */
+  const r = await loadHealed(ROSTERS_FILE, 'rosters', { classes: [] });
+  if (!r || typeof r !== 'object' || Array.isArray(r) || !Array.isArray(r.classes)) return { classes: [] };
+  r.classes.forEach(function (c) {
+    if (!Array.isArray(c.students)) c.students = [];
+  });
+  return r;
+}
+
+/* 把教师粘贴的名单解析成 [{ seatNo, name }]。容错各种贴法：
+     「24 同学A」「同学A 24」「24,同学A」「同学A」
+     「| 12 | 24 | 同学A | 334.0 | 89.0 |」（直接从成绩表里复制一整行）
+   规则：行里最后一个 2–4 字的汉字段当姓名，离它最近的那个数字当考号 / 学号。 */
+function parseRosterText(text) {
+  const out = [];
+  const byName = {};
+  /* 一个词是不是「考号 / 学号」：纯数字（可带「号」字）才算；分数 334.0 这种带小数的不算。
+     顺便标出「像座位号」的（1–60），用来在「序号 学号 姓名 总分」这种多列表格里挑对那一列。 */
+  const asSeat = function (v) {
+    const m = /^(\d{1,4})号?$/.exec(String(v || '').trim());
+    if (!m) return null;
+    const n = Number(m[1]);
+    return { seat: m[1], plausible: n >= 1 && n <= 60 };
+  };
+  String(text || '').split(/\r?\n/).forEach(function (line) {
+    const s = String(line).replace(/[|｜*]/g, ' ').replace(/\.\s/g, '. ').trim();
+    if (!s) return;
+    const tokens = s.split(/[\s,，、;；\t]+/).filter(Boolean);
+    let nameIdx = -1;
+    // 只在前 3 列里找姓名：贴过来的多半是「学号 姓名」「序号 学号 姓名」「姓名 学号」，
+    // 姓名总在前几列；这样右边的备注（「物理偏弱」「总分垫底」）就不会被当成名字。
+    for (let i = 0; i < tokens.length && i < 3; i++) {
+      const t = tokens[i];
+      if (!/^[\u4e00-\u9fa5·]{2,4}$/.test(t)) continue;
+      if (NOT_A_NAME.test(t)) continue;
+      if (/^(姓名|学号|考号|班级|座号|座位|序号|总分|性别)$/.test(t)) continue;
+      nameIdx = i;
+    }
+    if (nameIdx < 0) return;
+    const name = tokens[nameIdx];
+    let seat = '', fallback = '';
+    for (let d = 1; d <= 2 && !seat; d++) {
+      // 同一个距离上先看右边再看左边：「同学A 24」和「24 同学A」两种写法都要认；
+      // 成绩表里右边常跟着分数（334.0 或 > 60），会被 plausible 挡掉，于是落到左边的 24。
+      [tokens[nameIdx + d], tokens[nameIdx - d]].forEach(function (tk) {
+        const p = asSeat(tk);
+        if (!p) return;
+        if (p.plausible && !seat) seat = p.seat;
+        else if (!fallback && !p.plausible) fallback = p.seat;
+      });
+    }
+    if (!seat) seat = fallback;
+    // 同一个人被贴了两遍只留一条；带考号的那条优先（「同学A 24」比光一个姓名有用）
+    const exist = byName[name];
+    if (exist) {
+      if (!exist.seatNo && seat) exist.seatNo = seat;
+      return;
+    }
+    const item = { seatNo: seat, name: name };
+    byName[name] = item;
+    out.push(item);
+  });
+  return out;
+}
+
+function digitsOf(v) { return String(v === undefined || v === null ? '' : v).replace(/[^\d]/g, ''); }
+
+function rosterOf(store, className) {
+  const k = normKey(className);
+  if (!k) return null;
+  return store.classes.find(function (c) { return normKey(c.className) === k; }) || null;
+}
+
+/* 两个姓名的相似度：最长公共子序列 ÷ 较长名字长度。
+   「同学A / 同学C」这类只错一两个字的，得分落在 0.3–0.7 之间，正好用来排序候选。 */
+function nameSimilarity(a, b) {
+  a = String(a || '').trim();
+  b = String(b || '').trim();
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const m = a.length, n = b.length;
+  const dp = [];
+  for (let i = 0; i <= m; i++) dp.push(new Array(n + 1).fill(0));
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
+    }
   }
-  if (need) await rebuildStudents();
+  return dp[m][n] / Math.max(m, n);
+}
+
+function normalizeIdentity(d) {
+  const str = function (v) { return String(v === undefined || v === null ? '' : v).trim(); };
+  const cands = [];
+  const push = function (v) {
+    const s = str(v).replace(/[()（）]/g, '');
+    if (s && /^[\u4e00-\u9fa5·]{1,5}$/.test(s) && cands.indexOf(s) === -1) cands.push(s);
+  };
+  if (Array.isArray(d && d.candidates)) (d.candidates || []).forEach(push);
+  else push(d && d.candidates);
+  return {
+    name: str(d && (d.name || d.studentName || d.student)).replace(/[()（）]/g, ''),
+    className: str(d && (d.className || d.class || d.gradeClass || d.classRoom)),
+    seatNo: digitsOf(d && (d.seatNo || d.seat || d.examNo || d.studentNo || d.number)).slice(0, 8),
+    candidates: cands.slice(0, 3),
+    evidence: str(d && (d.evidence || d.note || d.where)),
+    found: !!(d && d.found)
+  };
+}
+
+/* 拿名单核对识别结果，返回 { name, className, seatNo, matchedBy, rosterName, candidates, note }
+   matchedBy: seat = 考号命中（最可靠）；name = 姓名与名单高度相似；conflict = 考号与姓名互相矛盾，请老师点 */
+function reconcileWithRoster(store, className, read, archiveStudents) {
+  const seat = digitsOf(read.seatNo);
+  const name = String(read.name || '').trim();
+  const res = {
+    name: name,
+    className: String(read.className || '').trim(),
+    seatNo: seat,
+    matchedBy: '',
+    rosterName: '',
+    candidates: [],
+    note: '',
+    evidence: String(read.evidence || '').trim()
+  };
+  const pushCand = function (nm, st, from, score) {
+    nm = String(nm || '').trim();
+    if (!nm) return;
+    if (res.candidates.some(function (c) { return c.name === nm; })) return;
+    res.candidates.push({ name: nm, seatNo: String(st || ''), from: from, score: score });
+  };
+
+  let cls = rosterOf(store, res.className || className);
+  if (!cls && seat) {
+    // 班级没认出来时，用考号跨班找，全班只命中一个才敢用
+    const hits = store.classes.filter(function (c) {
+      return c.students.some(function (s) { return digitsOf(s.seatNo) === seat; });
+    });
+    if (hits.length === 1) cls = hits[0];
+  }
+
+  if (cls) {
+    if (!res.className) res.className = cls.className;
+    const bySeat = seat ? cls.students.find(function (s) { return digitsOf(s.seatNo) === seat; }) : null;
+    let rival = null, rivalScore = 0;
+    if (name) {
+      cls.students.forEach(function (s) {
+        const sc = nameSimilarity(s.name, name);
+        if (sc > rivalScore) { rivalScore = sc; rival = s; }
+      });
+    }
+    if (bySeat) {
+      // 考号指向 A，但认出来的字更像 B —— 两边都摆出来让老师点一下，别自作主张
+      if (rival && rival.name !== bySeat.name && rivalScore >= 0.66) {
+        res.matchedBy = 'conflict';
+        res.rosterName = bySeat.name;
+        res.note = '考号 ' + seat + ' 号在名单里是「' + bySeat.name + '」，但认出的字更像「' + rival.name + '」，请核对';
+        pushCand(bySeat.name, bySeat.seatNo, 'roster', 1);
+        pushCand(rival.name, rival.seatNo, 'roster', Math.round(rivalScore * 100) / 100);
+      } else {
+        res.matchedBy = 'seat';
+        res.rosterName = bySeat.name;
+      }
+    } else if (seat) {
+      res.note = '班级名单里没有 ' + seat + ' 号 —— 名单可能是别的班的，或者这个学生换了学号';
+    }
+    if (!res.rosterName && rival && rivalScore >= 0.66) {
+      res.matchedBy = 'name';
+      res.rosterName = rival.name;
+    }
+    if (name) {
+      cls.students
+        .map(function (s) { return { s: s, sc: nameSimilarity(s.name, name) }; })
+        .filter(function (x) { return x.sc >= 0.32; })
+        .sort(function (a, b) { return b.sc - a.sc; })
+        .slice(0, 3)
+        .forEach(function (x) { pushCand(x.s.name, x.s.seatNo, 'roster', Math.round(x.sc * 100) / 100); });
+    }
+  } else if (seat || name) {
+    res.note = '还没有「' + (res.className || className || '这个班') + '」的名单，识别结果没有名单可核对';
+  }
+
+  // 学生档案里同班的学生也参与推荐：没有班级名单时，档案是唯一可参照的已知信息
+  if (name && Array.isArray(archiveStudents)) {
+    const ak = normKey(res.className || className);
+    archiveStudents
+      .filter(function (s) { return s.name && ak && normKey(s.className) === ak; })
+      .map(function (s) { return { s: s, sc: nameSimilarity(s.name, name) }; })
+      .filter(function (x) { return x.sc >= 0.32; })
+      .sort(function (a, b) { return b.sc - a.sc; })
+      .slice(0, 3)
+      .forEach(function (x) { pushCand(x.s.name, x.s.seatNo, 'archive', Math.round(x.sc * 100) / 100); });
+  }
+
+  (read.candidates || []).forEach(function (c) { pushCand(c, '', 'ai', 0); });
+  res.candidates = res.candidates.slice(0, 4);
+  return res;
+}
+
+/* 把识别/核对结果并进作文记录。
+   cur.source === 'manual'（教师手填过）时一律不动，除非教师自己点了「识别姓名」重跑（force）。 */
+function mergeIdentityPatch(cur, patch, force) {
+  cur = cur || {};
+  const has = function (v) { return !!String(v === undefined || v === null ? '' : v).trim(); };
+  if (cur.source === 'manual' && !force) return null;
+  // 名单核定的姓名优先（考号/学号是数字，最不容易认错）；冲突时也先按考号定，把另一种读法留作候选并给出提示
+  const rosterName = patch.matchedBy && has(patch.rosterName) ? patch.rosterName : '';
+  let name;
+  if (force) name = has(rosterName) ? rosterName : (has(patch.name) ? patch.name : cur.name);
+  else if (has(rosterName)) name = rosterName;
+  else name = has(cur.name) ? cur.name : patch.name;
+  const nameOut = String(name || '');
+  const classOut = String((force ? (has(patch.className) ? patch.className : cur.className)
+    : (has(cur.className) ? cur.className : patch.className)) || '');
+  const seatOut = String((force ? (has(patch.seatNo) ? patch.seatNo : cur.seatNo)
+    : (has(cur.seatNo) ? cur.seatNo : patch.seatNo)) || '');
+  let source = cur.source || 'none';
+  if (has(rosterName) && nameOut === rosterName) source = 'roster';
+  else if (!has(cur.name) && has(nameOut)) source = 'ai';
+  const identity = {
+    name: nameOut, className: classOut, seatNo: seatOut, source: source,
+    updatedAt: new Date().toISOString()
+  };
+  const changed = nameOut !== String(cur.name || '') || classOut !== String(cur.className || '') ||
+    seatOut !== String(cur.seatNo || '') || source !== (cur.source || 'none');
+  return { identity: identity, changed: changed };
+}
+
+/* 读图 → 认身份 → 名单核对，返回 { ok, read, merged }。不写盘，由调用方决定怎么落库。 */
+async function readEssayIdentity(settings, batch, essay) {
+  const images = [];
+  const add = async function (file, mime) {
+    if (!file) return;
+    try {
+      images.push({ buf: await fsp.readFile(path.join(UPLOAD_DIR, file)), mime: mime || 'image/jpeg' });
+    } catch (e) { /* 文件不在就当没有 */ }
+  };
+  // 优先用上传时裁好的「卷首 + 边缘放大图」：同样一次请求，小字看得清得多
+  if (essay.identityShot) await add(essay.identityShot, 'image/jpeg');
+  await add(essay.file, essay.mime);
+  if (!images.length) return { ok: false, error: '找不到这一篇的作文照片，无法识别姓名' };
+
+  // 教师已有的本班名单（班级名单 + 学生档案）附进请求，辅助模型辨认潦草手写。
+  // 只作参考：模型对得上名单就用名单写法，对不上仍以卷面为准（见 IDENTITY_ROSTER_NOTE）。
+  const rstore = await loadRosters();
+  const sstore = await loadStudents();
+  const cur0 = essay.identity || {};
+  const clsName = String(cur0.className || (batch && batch.className) || '').trim();
+  const seenName = {};
+  const lines = [];
+  const addName = function (n, seat) {
+    n = String(n || '').trim();
+    if (!n || seenName[n]) return;
+    seenName[n] = 1;
+    lines.push((seat ? seat + ' ' : '') + n);
+  };
+  if (clsName) {
+    const rc = rosterOf(rstore, clsName);
+    if (rc) rc.students.forEach(function (s) { addName(s.name, s.seatNo); });
+    sstore.students.forEach(function (s) {
+      if (normKey(s.className) === normKey(clsName)) addName(s.name, s.seatNo);
+    });
+  }
+  let userText = '请识别图片上学生自己写的身份信息（姓名 / 班级 / 考号），只返回 JSON。';
+  const sysPrompt = lines.length ? IDENTITY_PROMPT + '\n\n' + IDENTITY_ROSTER_NOTE : IDENTITY_PROMPT;
+  if (lines.length) {
+    userText += '\n\n教师提供的本班名单（按「学号 姓名」排，仅供辅助辨认）：\n' + lines.slice(0, 120).join('\n');
+  }
+
+  const r = await askWithImages(settings, sysPrompt,
+    userText,
+    images,
+    function (d) {
+      return !!(d && typeof d === 'object' &&
+        (d.name || d.className || d.seatNo || d.found !== undefined ||
+          (Array.isArray(d.candidates) && d.candidates.length)));
+    });
+  if (!r.ok) return { ok: false, error: r.reason, raw: r.raw };
+
+  const read = normalizeIdentity(r.data);
+  const cur = essay.identity || {};
+  const merged = reconcileWithRoster(rstore, read.className || cur.className || (batch && batch.className) || '', read, sstore.students);
+  return { ok: true, read: read, merged: merged, hadShot: !!essay.identityShot };
+}
+
+/* 把一次识别结果落到作文记录上，返回可给前端展示的说明 */
+function applyIdentityScan(essay, merged, read, force) {
+  const patch = mergeIdentityPatch(essay.identity, merged, force);
+  if (patch) essay.identity = patch.identity;
+  const idt = essay.identity || {};
+  const finalName = String(idt.name || '').trim();
+  const cands = (merged.candidates || []).filter(function (c) { return c.name !== finalName; });
+  essay.nameCandidates = cands;
+  essay.idScan = {
+    at: new Date().toISOString(),
+    read: { name: read.name, className: read.className, seatNo: read.seatNo },
+    matchedBy: merged.matchedBy || '',
+    note: merged.note || '',
+    evidence: merged.evidence || ''
+  };
+  return { identity: idt, candidates: cands, scan: essay.idScan };
 }
 
 /* ------------------------------------------------------------------ */
@@ -656,6 +1176,8 @@ function buildUserText(batch, essay) {
   const pts = (batch.points || []).filter(Boolean);
   let t = '';
   t += '作文题目：' + (batch.title || '（未填写）') + '\n';
+  if (batch.wordLimit) t += '本题词数要求：' + batch.wordLimit + '\n';
+  if (batch.format) t += '文体：' + batch.format + '\n';
   if (pts.length) {
     t += '本题必写核心要点（共 ' + pts.length + ' 个，必须逐一核对是否覆盖）：\n';
     pts.forEach((p, i) => { t += (i + 1) + '. ' + p + '\n'; });
@@ -703,10 +1225,12 @@ function normalizeErrors(v) {
 }
 
 function normalizeResult(r) {
+  // 四维与词数按提示词都应是整数：模型偶发半分（如 7.5）时取整兜底，
+  // 否则「四维合计 ＝ 总分」的自检会莫名差出 0.5 分
   const num = (v, min, max, d) => {
     const n = Number(v);
     if (!isFinite(n)) return d;
-    return Math.max(min, Math.min(max, n));
+    return Math.round(Math.max(min, Math.min(max, n)));
   };
   const arr = (v) => {
     if (Array.isArray(v)) return v.map((x) => String(x)).filter(Boolean);
@@ -728,7 +1252,8 @@ function normalizeResult(r) {
     deductions: arr(r && r.deductions),
     problems: arr(r && r.problems),
     suggestions: arr(r && r.suggestions),
-    comment: String((r && r.comment) || '')
+    comment: String((r && r.comment) || ''),
+    teacherNote: String((r && r.teacherNote) || '')
   };
 
   // 逐句纠错：三档及以上全标；四档及以下只保留最典型的几处（部分标注，最多 5 条兜底）
@@ -772,8 +1297,66 @@ function normalizeResult(r) {
   out.essayTitle = String((r && (r.essayTitle || r.title)) || '').trim() || ident.title;
   out.firstSentence = String((r && (r.firstSentence || r.first_sentence)) || '').trim() || ident.firstSentence;
 
-  if (!out.tier) out.tier = tierName(out.score);
+  // 档次必须是 5 个标准写法之一：模型偶发只写「二档」这类简写时，前端复核表单的
+  // 下拉框匹配不到、会静默预选成一档。不在标准值里的（含空值）一律按分数重新推档。
+  const TIERS = ['一档（优秀）', '二档（良好）', '三档（合格）', '四档（较差）', '五档（极差）'];
+  if (TIERS.indexOf(out.tier) === -1) out.tier = tierName(out.score);
   return out;
+}
+
+/* v1.4.3：学生姓名、班级和考号只用于内部核对，不依赖模型“自觉遵守”。
+   归一化结果后，再对面向学生的文本做一次确定性的字符串清除。 */
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function redactStudentFacingText(value, refs) {
+  let text = String(value || '');
+  if (!text || !Array.isArray(refs) || !refs.length) return text;
+  const pairs = refs
+    .filter(function (x) { return x && x.value && x.value.length >= x.minLength; })
+    .sort(function (a, b) { return b.value.length - a.value.length; });
+  const seen = new Set();
+  pairs.forEach(function (item) {
+    const key = item.value + '\u0000' + item.replacement;
+    if (seen.has(key)) return;
+    seen.add(key);
+    text = text.replace(new RegExp(escapeRegExp(item.value), 'gi'), item.replacement);
+  });
+  return text;
+}
+
+function redactStudentFacingResult(result, previousIdentity) {
+  if (!result || typeof result !== 'object') return result;
+  const id = Object.assign({}, previousIdentity || {}, result.studentInfo || {});
+  const studentName = String(id.name || '').trim();
+  const seatNo = String(id.seatNo || '').trim();
+  const refs = [
+    { value: studentName, replacement: '该同学', minLength: 2 },
+    { value: String(id.className || '').trim(), replacement: '本班', minLength: 2 }
+  ];
+  if (studentName.length >= 2) {
+    refs.push({ value: studentName + '同学', replacement: '该同学', minLength: 4 });
+  }
+  if (seatNo.length >= 2) {
+    refs.push({ value: seatNo + '号', replacement: '该生考号', minLength: 3 });
+    refs.push({ value: '考号' + seatNo, replacement: '该生考号', minLength: 4 });
+    refs.push({ value: '学号' + seatNo, replacement: '该生考号', minLength: 4 });
+  }
+  const clean = function (v) { return redactStudentFacingText(v, refs); };
+  result.comment = clean(result.comment);
+  result.problems = (Array.isArray(result.problems) ? result.problems : []).map(clean);
+  result.suggestions = (Array.isArray(result.suggestions) ? result.suggestions : []).map(clean);
+  result.deductions = (Array.isArray(result.deductions) ? result.deductions : []).map(clean);
+  result.notes = (Array.isArray(result.notes) ? result.notes : []).map(clean);
+  result.keyPhrases = (Array.isArray(result.keyPhrases) ? result.keyPhrases : []).map(clean);
+  result.modelEssay = clean(result.modelEssay);
+  if (Array.isArray(result.errors)) {
+    result.errors = result.errors.map(function (e) {
+      return Object.assign({}, e, { note: clean(e && e.note) });
+    });
+  }
+  return result;
 }
 
 /* 从识别原文里兜底提取标题与首句（模型没给时用） */
@@ -834,21 +1417,23 @@ function scoreGapOf(r) {
   return Math.round((Number(r.score) - total) * 10) / 10;
 }
 
-async function requestOnce(settings, systemPrompt, userText, buf, mime, useJson) {
-  const b64 = buf.toString('base64');
-
+/* images：[{ buf, mime }] 或单个 Buffer。可以是多张图（同一份卷子的卷首 / 边缘局部），
+   要求接口按顺序把它们都放进同一条 user 消息，提示词里按「第 1 张、第 2 张」指代。 */
+async function requestOnce(settings, systemPrompt, userText, images, useJson) {
+  const list = (Array.isArray(images) ? images : [images]).filter(function (im) { return im && im.buf; });
+  const parts = [{ type: 'text', text: userText }];
+  list.forEach(function (im) {
+    parts.push({
+      type: 'image_url',
+      image_url: { url: 'data:' + (im.mime || 'image/jpeg') + ';base64,' + im.buf.toString('base64') }
+    });
+  });
   const body = {
     model: settings.model,
     max_tokens: Number(settings.maxTokens) > 0 ? Number(settings.maxTokens) : 8192,
     messages: [
       { role: 'system', content: systemPrompt },
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: userText },
-          { type: 'image_url', image_url: { url: 'data:' + (mime || 'image/jpeg') + ';base64,' + b64 } }
-        ]
-      }
+      { role: 'user', content: parts }
     ]
   };
 
@@ -865,8 +1450,9 @@ async function requestOnce(settings, systemPrompt, userText, buf, mime, useJson)
   if (useJson) body.response_format = { type: 'json_object' };
 
   const endpoint = String(settings.baseUrl || '').replace(/\/+$/, '') + '/chat/completions';
+  const timeoutSec = Number(settings.timeout) > 0 ? Number(settings.timeout) : 180;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), (settings.timeout || 180) * 1000);
+  const timer = setTimeout(() => controller.abort(), timeoutSec * 1000);
 
   let res;
   try {
@@ -881,6 +1467,13 @@ async function requestOnce(settings, systemPrompt, userText, buf, mime, useJson)
     });
   } catch (e) {
     clearTimeout(timer);
+    // 超时中断在 fetch 里只是一个含糊的 AbortError，必须单独点明是超时，
+    // 否则老师会照着「检查接口地址与网络」去排查一个根本不存在的问题
+    if (e && e.name === 'AbortError') {
+      const err = new Error('请求超时：模型在 ' + timeoutSec + ' 秒内没有返回。可到「设置」把「超时（秒）」调大，或换一个更快的模型后重试');
+      err.isTimeout = true;
+      throw err;
+    }
     throw new Error('网络请求失败：' + (e && e.message ? e.message : e) + '（请检查接口地址与网络）');
   }
   clearTimeout(timer);
@@ -912,26 +1505,42 @@ async function requestOnce(settings, systemPrompt, userText, buf, mime, useJson)
 }
 
 /* 带自动重试的图片问答：第一次按 forceJson 设置，失败后换一种模式重试一次。
-   validate 用于判断「解析成功但内容无效」的情况（模型返回空模板），这类也算失败。 */
-async function askWithImage(settings, systemPrompt, userText, buf, mime, validate) {
+   validate 用于判断「解析成功但内容无效」的情况（模型返回空模板），这类也算失败。
+   images 可以是 [{ buf, mime }] 多张图，也可以是单个 Buffer + mime。 */
+async function askWithImages(settings, systemPrompt, userText, images, validate) {
   const ok = validate || function () { return true; };
-  let r = await requestOnce(settings, systemPrompt, userText, buf, mime, !!settings.forceJson);
+  let r;
+  let firstError = null;
+  try {
+    r = await requestOnce(settings, systemPrompt, userText, images, !!settings.forceJson);
+  } catch (e) {
+    // 第一次就网络失败 / 超时：记下来继续走重试。
+    // 批量批改几十篇时，瞬时网络抖动是最常见的失败，不重试等于整篇白跑一趟。
+    firstError = e;
+    r = { parsed: null, raw: '', finish: '' };
+  }
   if (r.parsed && ok(r.parsed)) return { ok: true, data: r.parsed };
 
   const firstRaw = r.raw;
   const firstFinish = r.finish;
   const firstParsed = r.parsed;
 
-  try {
-    const r2 = await requestOnce(settings, systemPrompt, userText, buf, mime, !settings.forceJson);
-    if (r2.parsed && ok(r2.parsed)) return { ok: true, data: r2.parsed };
-    r = r2;
-  } catch (e) {
-    // 第二次失败时保留第一次的信息
+  let retried = false;
+  if (!firstError || !firstError.isTimeout) {
+    // 超时不重试：同一张图再等一轮超时，只会把整批的时间拖长一倍
+    try {
+      const r2 = await requestOnce(settings, systemPrompt, userText, images, !settings.forceJson);
+      retried = true;
+      if (r2.parsed && ok(r2.parsed)) return { ok: true, data: r2.parsed };
+      r = r2;
+    } catch (e) {
+      // 第二次失败时保留第一次的信息
+    }
   }
 
   let reason = 'AI 未返回标准 JSON';
-  if (firstParsed && !ok(firstParsed)) reason = '模型返回了空结果（没有任何识别文本或评语）';
+  if (firstError) reason = String(firstError.message || firstError);
+  else if (firstParsed && !ok(firstParsed)) reason = '模型返回了空结果（没有任何识别文本或评语）';
   else if (!firstRaw.trim()) reason = '模型返回了空内容';
   if (firstFinish === 'length') {
     reason = '输出被长度限制截断。' + (settings.thinking === 'on'
@@ -940,9 +1549,13 @@ async function askWithImage(settings, systemPrompt, userText, buf, mime, validat
   }
   return {
     ok: false,
-    reason: reason + '（已自动重试 1 次）',
+    reason: reason + (retried ? '（已自动重试 1 次）' : ''),
     raw: String(r.raw || firstRaw || '').slice(0, 3000)
   };
+}
+
+async function askWithImage(settings, systemPrompt, userText, buf, mime, validate) {
+  return askWithImages(settings, systemPrompt, userText, [{ buf: buf, mime: mime }], validate);
 }
 
 /* 一次有效的作文批改，至少要给出识别文本或评语，否则视为失败而不是 0 分 */
@@ -967,13 +1580,13 @@ function isValidGrading(g) {
 
 async function callModel(settings, prompt, batch, essay) {
   const buf = await fsp.readFile(path.join(UPLOAD_DIR, essay.file));
-  let userText = buildUserText(batch, essay);
-  if (settings.modelEssay) {
-    userText += '\n\n另外请在 JSON 中增加 modelEssay 字段，给出适配该生水平的优化范文（纯文本，不要 markdown 标记）。';
-  }
+  // 范文不再搭批改这趟车：批改的 JSON 里已经有原文、要点明细、逐句纠错、问题、建议、评语，
+  // 再塞一段 100 词范文会把输出拉长三四成，撞上 max_tokens 时整篇批改作废。
+  // 范文改由 /api/essay/model 单独生成（见 callModelForEssay）。
+  const userText = buildUserText(batch, essay);
   const r = await askWithImage(settings, prompt, userText, buf, essay.mime, isValidGrading);
   if (!r.ok) return r;
-  return { ok: true, result: normalizeResult(r.data) };
+  return { ok: true, result: redactStudentFacingResult(normalizeResult(r.data), essay.identity) };
 }
 
 /* 从试卷照片里识别作文题目与写作要点 */
@@ -1019,6 +1632,8 @@ function toStrArr(v) {
 function buildEssayUserText(batch, essay, r) {
   const pts = (batch.points || []).filter(Boolean);
   let t = '作文题目：' + (batch.title || '（未填写）') + '\n';
+  if (batch.wordLimit) t += '本题词数要求：' + batch.wordLimit + '\n';
+  if (batch.format) t += '文体：' + batch.format + '\n';
   if (pts.length) {
     t += '本题核心要点（范文必须全部覆盖）：\n';
     pts.forEach((p, i) => { t += (i + 1) + '. ' + p + '\n'; });
@@ -1042,18 +1657,238 @@ async function callModelForEssay(settings, batch, essay, r) {
   const valid = function (d) {
     return !!(d && d.modelEssay && String(d.modelEssay).trim().length > 20);
   };
-  const buf = await fsp.readFile(path.join(UPLOAD_DIR, essay.file));
-  const res = await askWithImage(settings, ESSAY_PROMPT, buildEssayUserText(batch, essay, r), buf, essay.mime, valid);
+  // 范文只需要学生原文，而原文已经在批改结果里（buildEssayUserText 会带上 transcription），
+  // 因此这条请求不再传原图，省一次图片输入。
+  // 只有拿不到原文时（没批改过、或识别结果为空）才退回传图，免得模型凭空编一篇与学生无关的范文。
+  const hasText = !!(r && String(r.transcription || '').trim());
+  let userText = buildEssayUserText(batch, essay, r);
+  let images = [];
+  if (!hasText) {
+    userText += '\n\n（本条消息附带了学生作文的照片，请先看清照片里的作文原文，再据此改写。）';
+    images = [{ buf: await fsp.readFile(path.join(UPLOAD_DIR, essay.file)), mime: essay.mime }];
+  }
+  const res = await askWithImages(settings, ESSAY_PROMPT, userText, images, valid);
   if (!res.ok) return res;
   const d = res.data;
+  const identity = Object.assign({}, essay.identity || {}, (r && r.studentInfo) || {});
+  const redacted = redactStudentFacingResult({
+    modelEssay: String(d.modelEssay || '').trim(),
+    notes: toStrArr(d.notes),
+    keyPhrases: toStrArr(d.keyPhrases)
+  }, identity);
   return {
     ok: true,
     result: {
-      text: String(d.modelEssay || '').trim(),
-      notes: toStrArr(d.notes),
-      keyPhrases: toStrArr(d.keyPhrases)
+      text: redacted.modelEssay,
+      notes: redacted.notes,
+      keyPhrases: redacted.keyPhrases
     }
   };
+}
+
+/* ---------------- 雷同文检测（纯本地比对，不调用模型） ---------------- */
+
+const DUP_NGRAM = 5;           // 公共性判断用的 n-gram 长度
+const DUP_PUBLIC_RATIO = 0.34; // 出现在 34% 以上篇目里的 n-gram → 当作题干或全班通用素材，比对时遮蔽
+const DUP_MIN_TOKENS = 20;     // 太短的作文不参与（多半只抄了题干已给句）
+const DUP_MIN_FRAG = 8;        // 连续重合不足 8 词不算
+const DUP_RED_LEN = 12;        // 红线：连续重合 ≥12 词
+const DUP_RED_PREV = 0.15;     // 红线：且该片段除比对双方外全班几乎无人再写
+const DUP_MAX_FRAG = 3;        // 每对最多留 3 段重合片段给教师看
+
+/* 切成 token：汉字一字一个，英文数字一个词一个，顺带记下字符区间供前端高亮 */
+function dupTokens(text) {
+  const src = String(text || '');
+  const out = [];
+  const re = /[\u4e00-\u9fff]|[A-Za-z0-9]+(?:['\u2019][A-Za-z]+)?/g;
+  let m;
+  while ((m = re.exec(src)) !== null) out.push({ t: m[0].toLowerCase(), s: m.index, e: m.index + m[0].length });
+  return out;
+}
+
+const dupGramAt = (toks, i) => toks.slice(i, i + DUP_NGRAM).map((x) => x.t).join('\u0001');
+
+function dupGramSet(toks) {
+  const s = new Set();
+  for (let i = 0; i + DUP_NGRAM <= toks.length; i++) s.add(dupGramAt(toks, i));
+  return s;
+}
+
+/* 把「全班都在用」的 n-gram 遮蔽掉：换成带篇目序号的哨兵，比对面永远撞不上。
+   这一步是防假阳性的关键 —— 不遮蔽，题干已给句会霸榜。 */
+function dupMaskPublic(items) {
+  const N = items.length;
+  const df = new Map();
+  items.forEach(function (it) {
+    const seen = new Set();
+    for (let i = 0; i + DUP_NGRAM <= it.toks.length; i++) {
+      const g = dupGramAt(it.toks, i);
+      if (!seen.has(g)) { seen.add(g); df.set(g, (df.get(g) || 0) + 1); }
+    }
+  });
+  items.forEach(function (it, idx) {
+    it.masked = it.toks.map(function (x) { return x.t; });
+    for (let i = 0; i + DUP_NGRAM <= it.toks.length; i++) {
+      const dfN = df.get(dupGramAt(it.toks, i)) || 0;
+      // 至少 3 篇都写才当「全班通用素材」遮蔽：df=2 的那对就是「比对的双方自己」，
+      // 小批次下 2/N 可能 >0.34，若不设 df≥3 下限，逐字相同的两篇会被整体遮蔽、检不出来
+      if (dfN >= 3 && dfN / N > DUP_PUBLIC_RATIO) {
+        it.masked[i] = '\u0000' + idx + '\u0000' + i;
+      }
+    }
+  });
+}
+
+/* 两篇之间的连续重合段（masked token 序列上的 LCS 分段，返回 token 索引段） */
+function dupFragments(a, b) {
+  const A = a.masked, B = b.masked;
+  const m = A.length, n = B.length;
+  const dp = [];
+  for (let i = 0; i <= m; i++) dp.push(new Array(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const segs = [];
+  let i = 0, j = 0, cur = null;
+  while (i < m && j < n) {
+    if (A[i] === B[j]) {
+      if (cur && cur.aEnd === i && cur.bEnd === j) { cur.aEnd = i + 1; cur.bEnd = j + 1; }
+      else { cur = { aStart: i, aEnd: i + 1, bStart: j, bEnd: j + 1 }; segs.push(cur); }
+      i++; j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return segs.filter(function (s) { return s.aEnd - s.aStart >= DUP_MIN_FRAG; });
+}
+
+/* 一段 token 序列在全班的复现率（除比对双方外还有多少篇也写了这段） */
+function dupFragPrevalence(items, toks, s, e, excl) {
+  if (e - s < DUP_NGRAM) return 0;
+  const grams = new Set();
+  for (let i = s; i + DUP_NGRAM <= e; i++) grams.add(dupGramAt(toks, i));
+  if (!grams.size) return 0;
+  const denom = items.length - (excl ? excl.size : 0);
+  if (denom <= 0) return 0;
+  let hit = 0;
+  items.forEach(function (it) {
+    if (excl && excl.has(it.e.id)) return;
+    for (const g of grams) { if (it.gramSet.has(g)) { hit++; break; } }
+  });
+  return hit / denom;
+}
+
+/* 对整批作文做雷同比对，返回 dupScan 结果对象（不落库） */
+function dupBuildScan(b) {
+  const out = { pairs: [], byEssay: {}, groups: [], scanned: 0, ms: 0, at: '', essays: (b.essays || []).length, note: '' };
+  const t0 = Date.now();
+  const items = [];
+  (b.essays || []).forEach(function (e) {
+    const r = hasResult(e) ? eff(e) : null;
+    const text = r ? String(r.transcription || '') : '';
+    const toks = dupTokens(text);
+    if (toks.length >= DUP_MIN_TOKENS) items.push({ e: e, toks: toks, text: text });
+  });
+  out.scanned = items.length;
+  out.at = new Date().toISOString();
+  if (items.length < 2) {
+    out.note = '这个批次里识别出原文、且足够长（≥' + DUP_MIN_TOKENS + ' 词）的作文不足 2 篇，无法比对。';
+    out.ms = Date.now() - t0;
+    return out;
+  }
+  items.forEach(function (it) { it.gramSet = dupGramSet(it.toks); });
+  dupMaskPublic(items);
+
+  const reviews = b.dupReviews || {};
+  const pairs = [];
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i], c = items[j];
+      const segs = dupFragments(a, c);
+      if (!segs.length) continue;
+      segs.sort(function (x, y) { return (y.aEnd - y.aStart) - (x.aEnd - x.aStart); });
+      const top = segs.slice(0, DUP_MAX_FRAG);
+      const maxLen = top[0].aEnd - top[0].aStart;
+      const shorter = Math.min(a.toks.length, c.toks.length);
+      const excl = new Set([a.e.id, c.e.id]);
+      const prevalence = top.reduce(function (s, seg) {
+        return Math.max(s, dupFragPrevalence(items, a.toks, seg.aStart, seg.aEnd, excl));
+      }, 0);
+      // 判定：≥12 词 且 除这对双方外几乎无人再写（≤15%）→ 红线；否则 ≥8 词 → 黄线
+      const level = (maxLen >= DUP_RED_LEN && prevalence <= DUP_RED_PREV) ? 'copy' : 'tpl';
+      const key = [a.e.id, c.e.id].sort().join('|');
+      const fragments = top.map(function (seg) {
+        return {
+          aStart: a.toks[seg.aStart].s, aEnd: a.toks[seg.aEnd - 1].e,
+          bStart: c.toks[seg.bStart].s, bEnd: c.toks[seg.bEnd - 1].e
+        };
+      });
+      const pair = {
+        key: key,
+        level: level,
+        verdict: reviews[key] || '',
+        a: { id: a.e.id, no: a.e.no, name: ((a.e.identity || {}).name) || '' },
+        b: { id: c.e.id, no: c.e.no, name: ((c.e.identity || {}).name) || '' },
+        overlap: maxLen,
+        cover: shorter ? Math.round((maxLen / shorter) * 100) / 100 : 0,
+        prevalence: prevalence,
+        fragments: fragments
+      };
+      pairs.push(pair);
+      out.byEssay[a.e.id] = true;
+      out.byEssay[c.e.id] = true;
+    }
+  }
+
+  // 聚类：红线对连边，union-find 找连通分量
+  const parent = {};
+  const find = function (x) { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  const union = function (x, y) { const rx = find(x), ry = find(y); if (rx !== ry) parent[ry] = rx; };
+  items.forEach(function (it) { parent[it.e.id] = it.e.id; });
+  const redPairs = pairs.filter(function (p) { return p.level === 'copy'; });
+  redPairs.forEach(function (p) { union(p.a.id, p.b.id); });
+  const comp = {};
+  redPairs.forEach(function (p) {
+    const root = find(p.a.id);
+    if (!comp[root]) comp[root] = { ids: new Set(), copyN: 0, hubCount: {} };
+    comp[root].ids.add(p.a.id); comp[root].ids.add(p.b.id);
+    comp[root].copyN++;
+    comp[root].hubCount[p.a.id] = (comp[root].hubCount[p.a.id] || 0) + 1;
+    comp[root].hubCount[p.b.id] = (comp[root].hubCount[p.b.id] || 0) + 1;
+  });
+  const idToItem = {};
+  items.forEach(function (it) { idToItem[it.e.id] = it; });
+  Object.keys(comp).forEach(function (root) {
+    const g = comp[root];
+    if (g.ids.size < 2) return;
+    let hubId = '', hubN = -1;
+    g.ids.forEach(function (id) { if (g.hubCount[id] > hubN) { hubN = g.hubCount[id]; hubId = id; } });
+    // 找分量内最长的一段红线片段作代表（按 token 数比较，与返回的 len 口径一致）
+    let bestFrag = null, bestLen = 0;
+    redPairs.forEach(function (p) {
+      if (g.ids.has(p.a.id) && g.ids.has(p.b.id)) {
+        (p.fragments || []).forEach(function (f) {
+          const it = idToItem[p.a.id];
+          if (p.overlap > bestLen) { bestLen = p.overlap; bestFrag = { text: it.text.slice(f.aStart, f.aEnd), len: p.overlap, prevalence: p.prevalence }; }
+        });
+      }
+    });
+    out.groups.push({
+      size: g.ids.size,
+      essays: Array.from(g.ids).map(function (id) { return { no: idToItem[id].e.no }; }),
+      copyN: g.copyN,
+      hubNo: idToItem[hubId].e.no,
+      topFrags: bestFrag ? [bestFrag] : []
+    });
+  });
+  out.groups.sort(function (a, b) { return b.copyN - a.copyN; });
+  out.pairs = pairs;
+  out.ms = Date.now() - t0;
+  return out;
 }
 
 /* ---------------- 班级共性分析（纯文本，成本低） ---------------- */
@@ -1345,141 +2180,434 @@ function buildDocx(bodyXml) {
   ]);
 }
 
-/* 单个学生一页的报告 */
+/* ---------------- 花名册文件读取：xlsx / csv（零依赖，读端与 zipSync 对应） ---------------- */
+
+/* 从 zip 里按条目名取出解压后的内容（xlsx 的容器就是 zip）。
+   读取路径：文件尾找 EOCD → 中央目录遍历 → 按本地头偏移取数据（0=stored / 8=deflate）。 */
+function unzipEntry(buf, wantName) {
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65536); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) return null;
+  const count = buf.readUInt16LE(eocd + 10);
+  let p = buf.readUInt32LE(eocd + 16);
+  const zlib = require('zlib');
+  for (let n = 0; n < count && p + 46 <= buf.length; n++) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) return null;
+    const method = buf.readUInt16LE(p + 10);
+    const compSize = buf.readUInt32LE(p + 20);
+    const nameLen = buf.readUInt16LE(p + 28);
+    const extraLen = buf.readUInt16LE(p + 30);
+    const commentLen = buf.readUInt16LE(p + 32);
+    const localOff = buf.readUInt32LE(p + 42);
+    const name = buf.slice(p + 46, p + 46 + nameLen).toString('utf8');
+    if (name === wantName) {
+      // 防御损坏文件：本地头偏移越界直接放弃（否则 readUInt16LE 抛 RangeError 原文）
+      if (localOff + 30 > buf.length) return null;
+      const lNameLen = buf.readUInt16LE(localOff + 26);
+      const lExtraLen = buf.readUInt16LE(localOff + 28);
+      const start = localOff + 30 + lNameLen + lExtraLen;
+      if (start > buf.length) return null;
+      const comp = buf.slice(start, Math.min(start + compSize, buf.length));
+      if (method === 0) return comp;
+      if (method === 8) {
+        // zip bomb 防护：声明压缩尺寸或解压后尺寸异常大就放弃
+        if (compSize > 64 * 1024 * 1024) return null;
+        try {
+          const inflated = zlib.inflateRawSync(comp, { maxOutputLength: 64 * 1024 * 1024 });
+          return inflated;
+        } catch (e) {
+          return null;
+        }
+      }
+      return null;
+    }
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return null;
+}
+
+function unxml(s) {
+  return String(s || '')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (m, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(Number(d)));
+}
+
+/* 一个 sheet 的 XML → 制表符分隔的文本行 */
+function xlsxSheetToText(xml, shared) {
+  const rows = xml.match(/<row[^>]*>[\s\S]*?<\/row>/g) || [];
+  return rows.map(function (rowXml) {
+    const cells = {};
+    let maxCol = 0;
+    (rowXml.match(/<c [^>]*>[\s\S]*?<\/c>|<c [^>]*\/>/g) || []).forEach(function (cXml) {
+      const ref = /r="([A-Z]+)\d+"/.exec(cXml);
+      if (!ref) return;
+      let col = 0;
+      for (const ch of ref[1]) col = col * 26 + (ch.charCodeAt(0) - 64);
+      const t = /t="([^"]+)"/.exec(cXml);
+      let val = '';
+      const v = /<v>([\s\S]*?)<\/v>/.exec(cXml);
+      if (t && t[1] === 's') val = v ? (shared[Number(v[1])] || '') : '';
+      else if (t && t[1] === 'inlineStr') val = unxml((cXml.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [])[1] || '');
+      else val = v ? unxml(v[1]) : '';
+      cells[col] = val;
+      if (col > maxCol) maxCol = col;
+    });
+    const arr = [];
+    for (let i = 1; i <= maxCol; i++) arr.push(cells[i] || '');
+    return arr.join('\t');
+  }).join('\n');
+}
+
+/* 花名册文件（xlsx / csv / txt）→ 纯文本。识别不了格式时抛 Error 说明原因。 */
+function rosterFileToText(name, buf) {
+  const ext = ((name.match(/\.([a-z0-9]+)$/i) || [])[1] || '').toLowerCase();
+  if (ext === 'xls') {
+    throw new Error('旧版 .xls 格式不支持，请用 Excel / WPS 打开后「另存为 .xlsx」再上传');
+  }
+  if (ext === 'csv' || ext === 'txt') {
+    let s = buf.toString('utf8');
+    if (s.indexOf('\uFFFD') !== -1) {
+      try { s = new TextDecoder('gbk').decode(buf); } catch (e) { /* 保留 utf8 结果 */ }
+    }
+    return s.replace(/^\uFEFF/, '');
+  }
+  if (buf.slice(0, 2).toString('latin1') !== 'PK') {
+    throw new Error('不是可识别的表格文件：请上传 .xlsx 或 .csv（旧版 .xls 请先另存为 .xlsx）');
+  }
+  // xlsx：sharedStrings + workbook 里的 sheet 顺序
+  const shared = [];
+  const ssBuf = unzipEntry(buf, 'xl/sharedStrings.xml');
+  if (ssBuf) {
+    ssBuf.toString('utf8').split(/<\/si>/).forEach(function (it) {
+      const ts = it.match(/<t[^>]*>[\s\S]*?<\/t>/g) || [];
+      shared.push(ts.map((t) => unxml(t.replace(/<[^>]+>/g, ''))).join(''));
+    });
+  }
+  const targets = [];
+  const relMap = {};
+  const rels = unzipEntry(buf, 'xl/_rels/workbook.xml.rels');
+  if (rels) {
+    (rels.toString('utf8').match(/<Relationship [^>]*>/g) || []).forEach(function (r) {
+      const id = /Id="([^"]+)"/.exec(r), t = /Target="([^"]+)"/.exec(r);
+      if (id && t) relMap[id[1]] = t[1].replace(/^\//, '').replace(/^(?!xl\/)/, 'xl/');
+    });
+  }
+  const wb = unzipEntry(buf, 'xl/workbook.xml');
+  if (wb) {
+    (wb.toString('utf8').match(/<sheet [^>]*\/?>/g) || []).forEach(function (s) {
+      const nm = /name="([^"]*)"/.exec(s), rid = /r:id="([^"]+)"/.exec(s) || /r:id="([^"]+)"/.exec(s.replace(/relationship:id=/i, 'r:id='));
+      if (nm && rid && relMap[rid[1]]) targets.push({ name: unxml(nm[1]), file: relMap[rid[1]] });
+    });
+  }
+  // workbook/rels 缺失或对不上时兜底：直接试 sheet1..sheet20
+  if (!targets.length) {
+    for (let i = 1; i <= 20; i++) targets.push({ name: '', file: 'xl/worksheets/sheet' + i + '.xml' });
+  }
+  const parts = [];
+  targets.forEach(function (t) {
+    const xml = unzipEntry(buf, t.file);
+    if (!xml) return;
+    const text = xlsxSheetToText(xml.toString('utf8'), shared).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (text) parts.push(t.name ? '—— ' + t.name + ' ——\n' + text : text);
+  });
+  if (!parts.length) throw new Error('文件里没有读到任何表格内容');
+  return parts.join('\n\n');
+}
+
+/* 单个学生一页的报告                                                        */
+/* 目标：每名学生固定占一页。先按默认版式排版，若估算高度超出页面可用高度，  */
+/* 就逐级压缩字号与段间距；仍放不下时再精简内容（少列几条、缩短评语/范文）。 */
 const CN_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 
-function buildStudentPage(batch, essay, r, essayRes, index) {
+/* --- 版面计量：把段落高度换算成 twips，用来判断一页放不放得下 --- */
+const PAGE_W_TW = 11906;      // A4 宽（与 buildDocx 的 pgSz 一致）
+const PAGE_H_TW = 16838;      // A4 高
+const MARGIN_TW = 1021;       // 上下左右页边距
+const TEXT_W_TW = PAGE_W_TW - MARGIN_TW * 2;          // 正文可用宽度 9864
+const AVAIL_H_TW = PAGE_H_TW - MARGIN_TW * 2;         // 正文可用高度 14796
+const LINE_FACTOR = 1.4;      // 单倍行距下的行高系数（略偏大，给实际渲染留余量）
+const FIT_LIMIT_TW = AVAIL_H_TW - 420;  // 排版高度阈值：再预留一行的余量，避免估算误差导致溢出第二页
+
+/* 估算一个字符占几个 em：中文/全角按 1，ASCII 按 0.55，空格更窄 */
+function charEm(ch) {
+  const c = ch.codePointAt(0);
+  if ((c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) ||
+      (c >= 0x3000 && c <= 0x303F) || (c >= 0xFF00 && c <= 0xFFEF) ||
+      (c >= 0x2013 && c <= 0x2014) || c === 0x00B7) return 1.0;
+  if (ch === ' ') return 0.3;
+  return 0.55;
+}
+
+/* 文字渲染宽度（pt）：每字符宽度 = 字宽系数 × 字号（size 为半磅） */
+function textWidthPt(text, size) {
+  let w = 0;
+  const s = String(text === undefined || text === null ? '' : text);
+  for (const ch of s) w += charEm(ch) * (size / 2);
+  return w;
+}
+
+/* 单个段落占用的高度（twips）：行数 × 行高 + 段前段后间距 */
+function paraHeight(widthPt, maxSizeHalfPt, o) {
+  const indent = o.indent || 0;
+  const availPt = (TEXT_W_TW - indent) / 20;
+  const lines = Math.max(1, Math.ceil(widthPt / availPt));
+  const lineH = (maxSizeHalfPt / 2) * LINE_FACTOR * 20;
+  return lines * lineH + (o.before || 0) + (o.after || 0);
+}
+
+/* 按最大字数截断长文本，尽量断在空格处并补省略号 */
+function clipText(s, max) {
+  if (max == null || !s || s.length <= max) return s;
+  let t = s.slice(0, max);
+  const sp = t.lastIndexOf(' ');
+  if (sp > max * 0.6) t = t.slice(0, sp);
+  return t.replace(/[\s，。；、,.]+$/, '') + '…';
+}
+
+/* 默认字号（半磅）与段间距，供各级压缩样式覆盖 */
+const SIZES_BASE = {
+  headTitle: 24,  // 页眉标题「英语作文批改报告」
+  name: 19,       // 页眉的编号/姓名
+  section: 20,    // 一、二、三 各小节标题
+  label: 20,      // 作文题目、得分 等标签
+  score: 32,      // 分数
+  tier: 22,       // 档次
+  dim: 19,        // 四维度、词数
+  gapNote: 18,    // 四维合计说明
+  body: 19,       // 要点/纠错/问题/建议/评语正文
+  model: 20,      // 范文正文
+  noteHead: 19,   // 「为什么这样改 / 好词好句」小标题
+  note: 18,       // 修改说明
+  key: 18,        // 好词好句
+  placeholder: 18 // 尚未生成范文的提示
+};
+
+function mkSize(over) { return Object.assign({}, SIZES_BASE, over); }
+
+/* 由松到紧的排版方案：字号递减、段间距收紧，最后两级开始精简内容。
+   lim 里未出现的键表示不限制。 */
+const FIT_PRESETS = [
+  { size: mkSize({}), after: 1.00, lim: {} },
+  {
+    size: mkSize({
+      headTitle: 22, section: 19, label: 19, score: 30, tier: 20, dim: 17,
+      gapNote: 16, body: 18, model: 19, noteHead: 18, note: 17, key: 17, placeholder: 17
+    }),
+    after: 0.82,
+    lim: {}
+  },
+  {
+    size: mkSize({
+      headTitle: 21, section: 18, label: 18, score: 28, tier: 19, dim: 16,
+      gapNote: 15, body: 17, model: 18, noteHead: 17, note: 16, key: 16, placeholder: 16
+    }),
+    after: 0.66,
+    lim: { problems: 2, suggestions: 2, notes: 1, keys: 3 }
+  },
+  {
+    size: mkSize({
+      headTitle: 20, section: 17, label: 17, score: 26, tier: 18, dim: 15,
+      gapNote: 14, body: 16, model: 17, noteHead: 16, note: 15, key: 15, placeholder: 15
+    }),
+    after: 0.5,
+    lim: {
+      problems: 2, suggestions: 2, notes: 0, keys: 0,
+      errors: 3, omitPointNote: true, commentChars: 90, modelChars: 360
+    }
+  },
+  {
+    size: mkSize({
+      headTitle: 20, section: 16, label: 16, score: 26, tier: 18, dim: 15,
+      gapNote: 14, body: 16, model: 16, noteHead: 15, note: 15, key: 15, placeholder: 15
+    }),
+    after: 0.4,
+    lim: {
+      // 最后一档：给所有仍不受限的长字段都加上硬上限，确保一定装进一页
+      titleChars: 50, points: 5, pointChars: 30,
+      problems: 1, problemChars: 50, suggestions: 1, suggestionChars: 50,
+      notes: 0, keys: 0, errors: 0, omitPointNote: true,
+      commentChars: 60, modelChars: 180
+    }
+  }
+];
+
+/* 生成单个学生页；同时累计估算高度，供 fitStudentPage 判断是否放得下。
+   cfg = { size: {…}, after: 段间距系数, lim: {…} } */
+function buildStudentPage(batch, essay, r, essayRes, index, cfg) {
+  cfg = cfg || FIT_PRESETS[0];
+  const S = cfg.size;
+  const lim = cfg.lim || {};
+  const afterScale = cfg.after || 1;
   const d = (r && r.dimensions) || {};
   const valid = r && !isEmptyResult(r);
   const score = valid ? (r.score !== undefined ? r.score : '—') : '—';
   const tier = valid && r.tier ? r.tier : '未批改';
-  const pts = (valid && r.pointsDetail) || [];
+  const pts = (valid && r.pointsDetail) ? r.pointsDetail.slice(0, lim.points == null ? Infinity : lim.points) : [];
 
   let x = '';
+  let est = 0;                    // 估算高度（twips）
   let sec = 0;                    // 章节号动态递增，避免出现「二、」却找不到「一、」
   const nextSec = function () { return CN_NUM[sec++] + '、'; };
 
+  // 追加一段：既拼 XML，又累计估算高度
+  function add(runs, o) {
+    o = o || {};
+    let xml = '';
+    let widthPt = 0;
+    let maxSize = 0;
+    runs.forEach(function (rn) {
+      xml += wRun(rn.text, rn);
+      const sz = rn.size || 20;
+      if (sz > maxSize) maxSize = sz;
+      widthPt += textWidthPt(rn.text, sz);
+    });
+    const oo = Object.assign({}, o);
+    if (oo.after) oo.after = Math.round(oo.after * afterScale);
+    if (oo.before) oo.before = Math.round(oo.before * afterScale);
+    x += wPara(xml, oo);
+    est += paraHeight(widthPt, maxSize, oo);
+  }
+
   // 页眉（有姓名就打印姓名，没有就留空供手写）
   const who = (essay.identity && essay.identity.name) || '';
-  x += wPara(
-    wRun('英语作文批改报告', { head: true, bold: true, size: 24 }) +
-    wRun('　　　　编号：' + essay.no + ' 号　　姓名：', { size: 19 }) +
-    (who ? wRun(who, { size: 19, bold: true }) : wRun('　　　　　', { size: 19, underline: true })),
-    { align: 'center', after: 40 }
-  );
-  x += wPara(wRun('', {}), { border: '2563EB', after: 120 });
+  const header = [
+    { text: '英语作文批改报告', head: true, bold: true, size: S.headTitle },
+    { text: '　　　　编号：' + essay.no + ' 号　　姓名：', size: S.name }
+  ];
+  if (who) header.push({ text: who, size: S.name, bold: true });
+  else header.push({ text: '　　　　　', size: S.name, underline: true });
+  add(header, { align: 'center', after: 40 });
+  add([{ text: '', size: S.body }], { border: '2563EB', after: 120 });
 
   // 题目
-  x += wPara(
-    wRun('作文题目：', { head: true, bold: true, size: 20 }) + wRun(batch.title || '—', { size: 20 }),
-    { after: 60 }
-  );
+  add([
+    { text: '作文题目：', head: true, bold: true, size: S.label },
+    { text: clipText(batch.title || '—', lim.titleChars), size: S.label }
+  ], { after: 60 });
 
   // 得分
-  x += wPara(
-    wRun('得分：', { head: true, bold: true, size: 20 }) +
-    wRun(String(score), { head: true, bold: true, size: 32, color: '2563EB' }) +
-    wRun(' / 25　　', { size: 20 }) +
-    wRun('档次：' + tier, { head: true, bold: true, size: 22, color: 'F97316' }),
-    { after: 80 }
-  );
+  add([
+    { text: '得分：', head: true, bold: true, size: S.label },
+    { text: String(score), head: true, bold: true, size: S.score, color: '2563EB' },
+    { text: ' / 25　　', size: S.label },
+    { text: '档次：' + tier, head: true, bold: true, size: S.tier, color: 'F97316' }
+  ], { after: 80 });
 
   // 四维度
   if (valid) {
-    x += wPara(
-      wRun('内容 ' + (d.content ?? '—') + '/10　　语言 ' + (d.language ?? '—') + '/10　　结构 ' +
+    add([{
+      text: '内容 ' + (d.content ?? '—') + '/10　　语言 ' + (d.language ?? '—') + '/10　　结构 ' +
         (d.structure ?? '—') + '/3　　书写 ' + (d.handwriting ?? '—') + '/2' +
-        (r.wordCount ? '　　词数 ' + r.wordCount : ''), { size: 19, color: '475569' }),
-      { after: 110 }
-    );
+        (r.wordCount ? '　　词数 ' + r.wordCount : ''),
+      size: S.dim, color: '475569'
+    }], { after: 110 });
     // 这张纸是要发给学生的，四维加起来必须对得上总分
     const gap = scoreGapOf(r);
     if (gap !== 0) {
-      x += wPara(
-        wRun('四维合计 ' + dimensionTotal(r) + ' 分' +
+      add([{
+        text: '四维合计 ' + dimensionTotal(r) + ' 分' +
           (gap < 0 ? '，硬性扣分 ' + Math.abs(gap) + ' 分' : '，上调 ' + gap + ' 分') +
-          '，最终得分 ' + r.score + ' 分', { size: 18, color: '475569' }),
-        { after: 110 }
-      );
+          '，最终得分 ' + r.score + ' 分',
+        size: S.gapNote, color: '475569'
+      }], { after: 110 });
     }
   }
 
   // 要点核对
   if (pts.length) {
-    x += wPara(wRun(nextSec() + '写作要点核对', { head: true, bold: true, size: 20 }), { after: 30 });
+    add([{ text: nextSec() + '写作要点核对', head: true, bold: true, size: S.section }], { after: 30 });
     pts.forEach(function (p) {
-      x += wPara(
-        wRun(p.covered ? '【已写】' : '【漏写】', { size: 19, bold: !p.covered, color: p.covered ? '059669' : 'DC2626' }) +
-        wRun(' ' + p.point + (p.note ? '　—— ' + p.note : ''), { size: 19 }),
-        { after: 20, indent: 200 }
-      );
+      add([
+        { text: p.covered ? '【已写】' : '【漏写】', size: S.body, bold: !p.covered, color: p.covered ? '059669' : 'DC2626' },
+        { text: ' ' + clipText(p.point, lim.pointChars) + (!lim.omitPointNote && p.note ? '　—— ' + p.note : ''), size: S.body }
+      ], { after: 20, indent: 200 });
     });
-    x += wPara(wRun('', {}), { after: 50 });
+    add([{ text: '', size: S.body }], { after: 50 });
   }
 
   // 逐句纠错（三档及以上才有，来自 AI 初评的详细标注）
-  const errors = (essay.ai && essay.ai.errors) || [];
+  const errLimit = lim.errors == null ? Infinity : lim.errors;
+  const errors = ((essay.ai && essay.ai.errors) || []).slice(0, errLimit);
   if (errors.length) {
-    x += wPara(wRun(nextSec() + '逐句纠错', { head: true, bold: true, size: 20 }), { after: 30 });
+    add([{ text: nextSec() + '逐句纠错', head: true, bold: true, size: S.section }], { after: 30 });
     errors.forEach(function (er, i) {
       let line = (i + 1) + '. ' + (er.text || '');
       if (er.fix) line += '　→　' + er.fix;
       if (er.type) line += '　（' + er.type + '）';
       if (er.note) line += '　—— ' + er.note;
-      x += wPara(wRun(line, { size: 19 }), { after: 20, indent: 200 });
+      add([{ text: line, size: S.body }], { after: 20, indent: 200 });
     });
-    x += wPara(wRun('', {}), { after: 50 });
+    add([{ text: '', size: S.body }], { after: 50 });
   }
 
   // 需要改进的地方
-  if (valid && r.problems && r.problems.length) {
-    x += wPara(wRun(nextSec() + '需要改进的地方', { head: true, bold: true, size: 20 }), { after: 30 });
-    r.problems.slice(0, 3).forEach(function (p, i) {
-      x += wPara(wRun((i + 1) + '. ' + p, { size: 19 }), { after: 20, indent: 200 });
+  const problems = (valid && r.problems) ? r.problems.slice(0, lim.problems == null ? 3 : lim.problems) : [];
+  if (problems.length) {
+    add([{ text: nextSec() + '需要改进的地方', head: true, bold: true, size: S.section }], { after: 30 });
+    problems.forEach(function (p, i) {
+      add([{ text: (i + 1) + '. ' + clipText(p, lim.problemChars), size: S.body }], { after: 20, indent: 200 });
     });
-    x += wPara(wRun('', {}), { after: 50 });
+    add([{ text: '', size: S.body }], { after: 50 });
   }
 
   // 怎么提高
-  if (valid && r.suggestions && r.suggestions.length) {
-    x += wPara(wRun(nextSec() + '怎么提高', { head: true, bold: true, size: 20 }), { after: 30 });
-    r.suggestions.slice(0, 3).forEach(function (s, i) {
-      x += wPara(wRun((i + 1) + '. ' + s, { size: 19 }), { after: 20, indent: 200 });
+  const suggestions = (valid && r.suggestions) ? r.suggestions.slice(0, lim.suggestions == null ? 3 : lim.suggestions) : [];
+  if (suggestions.length) {
+    add([{ text: nextSec() + '怎么提高', head: true, bold: true, size: S.section }], { after: 30 });
+    suggestions.forEach(function (s, i) {
+      add([{ text: (i + 1) + '. ' + clipText(s, lim.suggestionChars), size: S.body }], { after: 20, indent: 200 });
     });
-    x += wPara(wRun('', {}), { after: 50 });
+    add([{ text: '', size: S.body }], { after: 50 });
   }
 
   // 评语：教师复核过叫「老师评语」，否则是 AI 初评，如实标成「AI 评语」
   if (valid && r.comment) {
-    x += wPara(wRun(nextSec() + (essay.reviewed ? '老师评语' : 'AI 评语'), { head: true, bold: true, size: 20 }), { after: 30 });
-    x += wPara(wRun(r.comment, { size: 19 }), { after: 100, indent: 200, shade: 'F3F7FF' });
+    add([{ text: nextSec() + (essay.reviewed ? '老师评语' : 'AI 评语'), head: true, bold: true, size: S.section }], { after: 30 });
+    add([{ text: clipText(r.comment, lim.commentChars), size: S.body }], { after: 100, indent: 200, shade: 'F3F7FF' });
   }
 
-  // 范文
-  const modelText = (essayRes && essayRes.text) || (valid && r.modelEssay) || '';
-  x += wPara(wRun(nextSec() + '为你改写的范文（照着读三遍，把好句子抄下来）', { head: true, bold: true, size: 20 }), { after: 30 });
+  // 范文（优先级见 effectiveModelEssay：essayMap 里传进来的已是统一口径后的文本）
+  const modelRaw = (essayRes && essayRes.text) || '';
+  const modelText = clipText(modelRaw, lim.modelChars);
+  add([{ text: nextSec() + '为你改写的范文（照着读三遍，把好句子抄下来）', head: true, bold: true, size: S.section }], { after: 30 });
   if (modelText) {
     modelText.split(/\n+/).forEach(function (seg) {
-      if (seg.trim()) x += wPara(wRun(seg.trim(), { size: 20 }), { after: 40, indent: 200 });
+      if (seg.trim()) add([{ text: seg.trim(), size: S.model }], { after: 40, indent: 200 });
     });
-    if (essayRes && essayRes.notes && essayRes.notes.length) {
-      x += wPara(wRun('为什么这样改：', { head: true, bold: true, size: 19 }), { after: 20 });
-      essayRes.notes.slice(0, 2).forEach(function (n, i) {
-        x += wPara(wRun((i + 1) + '. ' + n, { size: 18, color: '475569' }), { after: 18, indent: 200 });
+    const notes = (essayRes && essayRes.notes) ? essayRes.notes.slice(0, lim.notes == null ? 2 : lim.notes) : [];
+    if (notes.length) {
+      add([{ text: '为什么这样改：', head: true, bold: true, size: S.noteHead }], { after: 20 });
+      notes.forEach(function (n, i) {
+        add([{ text: (i + 1) + '. ' + n, size: S.note, color: '475569' }], { after: 18, indent: 200 });
       });
     }
-    if (essayRes && essayRes.keyPhrases && essayRes.keyPhrases.length) {
-      x += wPara(wRun('背下来能加分的好词好句：', { head: true, bold: true, size: 19 }), { after: 20 });
-      essayRes.keyPhrases.slice(0, 4).forEach(function (k) {
-        x += wPara(wRun('· ' + k, { size: 18, color: '1D4ED8' }), { after: 18, indent: 200 });
+    const keys = (essayRes && essayRes.keyPhrases) ? essayRes.keyPhrases.slice(0, lim.keys == null ? 4 : lim.keys) : [];
+    if (keys.length) {
+      add([{ text: '背下来能加分的好词好句：', head: true, bold: true, size: S.noteHead }], { after: 20 });
+      keys.forEach(function (k) {
+        add([{ text: '· ' + k, size: S.key, color: '1D4ED8' }], { after: 18, indent: 200 });
       });
     }
   } else {
-    x += wPara(wRun('（本篇尚未生成范文。请在平台里点「生成范文」，然后重新导出。）', { size: 18, color: '94A3B8' }),
+    add([{ text: '（本篇尚未生成范文。请在平台里点「生成范文」，然后重新导出。）', size: S.placeholder, color: '94A3B8' }],
       { after: 100, indent: 200 });
   }
 
-  return x;
+  return { xml: x, height: est };
+}
+
+/* 从最宽松的版式开始试，选第一个估算不超过一页的；
+   最紧凑一档对题目/要点/问题/建议/评语/范文都做了硬上限，保证一定装进一页。 */
+function fitStudentPage(batch, essay, r, essayRes, index) {
+  let last = null;
+  for (let i = 0; i < FIT_PRESETS.length; i++) {
+    last = buildStudentPage(batch, essay, r, essayRes, index, FIT_PRESETS[i]);
+    if (last.height <= FIT_LIMIT_TW) return last;
+  }
+  return last;
 }
 
 function buildReportDocx(batch, essays, essayMap) {
@@ -1487,7 +2615,7 @@ function buildReportDocx(batch, essays, essayMap) {
   essays.forEach(function (e, i) {
     const r = eff(e);
     if (i > 0) body += pageBreak();
-    body += buildStudentPage(batch, e, r, essayMap[e.id], i);
+    body += fitStudentPage(batch, e, r, essayMap[e.id], i).xml;
   });
   if (!essays.length) body = wPara(wRun('本批次没有可导出的作文。', { size: 22 }));
   return buildDocx(body);
@@ -1497,6 +2625,16 @@ function buildReportDocx(batch, essays, essayMap) {
 function eff(e) {
   if (e.review && e.review.confirmed) return e.review;
   return e.ai || null;
+}
+
+/* 有效范文：教师复核里改过的优先（老师拍板的为准），其次「生成范文」单独生成的
+   结果，最后批改时一并生成的那份。导出报告与档案详情都用这一个口径，
+   三处不再各说各话 —— 否则老师在复核表单里改的范文，导出时会被旧结果顶掉。 */
+function effectiveModelEssay(e) {
+  const r = eff(e);
+  if (e.reviewed && r && r.modelEssay && String(r.modelEssay).trim()) return String(r.modelEssay);
+  if (e.modelEssayRes && e.modelEssayRes.text && String(e.modelEssayRes.text).trim()) return String(e.modelEssayRes.text);
+  return String((r && r.modelEssay) || '');
 }
 
 /* 是否有可用的批改结果（既要有结果，又不能是空模板） */
@@ -1518,6 +2656,7 @@ const MIME = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon'
 };
 
@@ -1545,7 +2684,12 @@ function readBody(req, limit = 30 * 1024 * 1024) {
 }
 
 function csvCell(v) {
-  const s = v === null || v === undefined ? '' : String(v);
+  let s = v === null || v === undefined ? '' : String(v);
+  // Excel / WPS 公式注入防护：以 = + - @ 开头的单元格会被表格软件当公式执行
+  // （如 =HYPERLINK(...)），前面补一个半角单引号把它固定成文本。
+  // 正常数据（中文姓名、数字得分）不会以这四个字符开头，不受影响。
+  // 注意 \s 覆盖前导空白：Excel 会先剥掉前导空白再按公式解析，所以「空格 + =」也要拦。
+  if (/^\s*[=+\-@]/.test(s)) s = "'" + s;
   return '"' + s.replace(/"/g, '""').replace(/\r?\n/g, ' ') + '"';
 }
 
@@ -1564,7 +2708,15 @@ async function serveStatic(req, res, pathname) {
 }
 
 async function serveUpload(req, res, pathname) {
-  const name = path.basename(decodeURIComponent(pathname));
+  let name;
+  try {
+    name = path.basename(decodeURIComponent(pathname));
+  } catch (e) {
+    // 畸形百分号编码（如 /uploads/%zz）→ 400，而不是 500
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
   const full = path.join(UPLOAD_DIR, name);
   if (!full.startsWith(UPLOAD_DIR)) { res.writeHead(403); res.end('forbidden'); return; }
   try {
@@ -1584,29 +2736,50 @@ async function serveUpload(req, res, pathname) {
 async function removeFiles(essays) {
   let failed = 0;
   for (const e of essays) {
-    try {
-      await fsp.unlink(path.join(UPLOAD_DIR, e.file));
-    } catch (err) {
-      if (err.code !== 'ENOENT') failed++;
+    const files = [e.file, e.identityShot].filter(Boolean);
+    for (const f of files) {
+      try {
+        await fsp.unlink(path.join(UPLOAD_DIR, f));
+      } catch (err) {
+        if (err.code !== 'ENOENT') failed++;
+      }
     }
   }
   return failed;
+}
+
+/* 批次的展示班级：建批次时没填班级的，用这批作文里出现次数最多的班级写法顶上，
+   免得后来学生班级都补齐了、批次名旁边还是空的 */
+function batchDisplayClass(b) {
+  const own = String(b.className || '').trim();
+  if (own) return own;
+  const vote = {};
+  let best = '', bestN = 0;
+  (b.essays || []).forEach(function (e) {
+    const cls = String(((e.identity || {}).className) || '').trim();
+    if (!cls) return;
+    vote[cls] = (vote[cls] || 0) + 1;
+    if (vote[cls] > bestN) { bestN = vote[cls]; best = cls; }
+  });
+  return best;
 }
 
 async function handleApi(req, res, pathname, query) {
   /* ---- 读取配置（API Key 脱敏） ---- */
   if (pathname === '/api/state') {
     const settings = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
-    const promptText = await fsp.readFile(PROMPT_FILE, 'utf8').catch(() => DEFAULT_PROMPT);
+    const promptText = rubricOnly(await fsp.readFile(PROMPT_FILE, 'utf8').catch(() => DEFAULT_PROMPT));
     const db = await loadDb();
     const batches = db.batches.map((b) => ({
       id: b.id, title: b.title, className: b.className, points: b.points,
+      displayClass: batchDisplayClass(b),
       createdAt: b.createdAt,
       count: b.essays.length,
       done: b.essays.filter((e) => e.status === 'done').length
     }));
     return sendJson(res, 200, {
       ok: true,
+      appVersion: APP_VERSION,
       presets: VISION_PRESETS,
       settings: {
         baseUrl: settings.baseUrl,
@@ -1622,7 +2795,7 @@ async function handleApi(req, res, pathname, query) {
         keyTail: settings.apiKey ? '****' + settings.apiKey.slice(-4) : ''
       },
       prompt: promptText,
-      isDefaultPrompt: promptText.trim() === DEFAULT_PROMPT.trim(),
+      isDefaultPrompt: promptText === DEFAULT_PROMPT.trim(),
       /* 本次启动是否发生过数据自愈（损坏 → 从快照恢复），前端会提示教师 */
       recovery: recoveryLog,
       batches
@@ -1633,29 +2806,40 @@ async function handleApi(req, res, pathname, query) {
 
   /* ---- 保存配置 ---- */
   if (pathname === '/api/settings') {
-    const cur = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
-    const next = {
-      baseUrl: body.baseUrl !== undefined ? String(body.baseUrl).trim() : cur.baseUrl,
-      model: body.model !== undefined ? String(body.model).trim() : cur.model,
-      temperature: body.temperature !== undefined ? Number(body.temperature) : cur.temperature,
-      forceJson: body.forceJson !== undefined ? !!body.forceJson : cur.forceJson,
-      maxTokens: body.maxTokens !== undefined ? Number(body.maxTokens) : cur.maxTokens,
-      thinking: body.thinking !== undefined ? String(body.thinking) : cur.thinking,
-      modelEssay: body.modelEssay !== undefined ? !!body.modelEssay : !!cur.modelEssay,
-      timeout: body.timeout !== undefined ? Number(body.timeout) : cur.timeout,
-      apiKey: (function () {
-        if (body.apiKey === undefined) return cur.apiKey;
-        const k = String(body.apiKey).trim();
-        if (k === '__CLEAR__') return '';
-        return k !== '' ? k : cur.apiKey;
-      })()
-    };
-    await writeJson(SETTINGS_FILE, next);
-    if (typeof body.prompt === 'string' && body.prompt.trim()) {
-      const text = body.prompt.trim() === '__DEFAULT__' ? DEFAULT_PROMPT : body.prompt;
-      await fsp.writeFile(PROMPT_FILE, text, 'utf8');
-    }
-    return sendJson(res, 200, { ok: true });
+    // 读-改-写整段包进 withData：并发保存配置（双开标签页）不该互相覆盖丢更新
+    return await withData(async function () {
+      const cur = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
+      const next = {
+        baseUrl: body.baseUrl !== undefined ? String(body.baseUrl).trim() : cur.baseUrl,
+        model: body.model !== undefined ? String(body.model).trim() : cur.model,
+        temperature: body.temperature !== undefined ? Number(body.temperature) : cur.temperature,
+        forceJson: body.forceJson !== undefined ? !!body.forceJson : cur.forceJson,
+        maxTokens: body.maxTokens !== undefined ? Number(body.maxTokens) : cur.maxTokens,
+        thinking: body.thinking !== undefined ? String(body.thinking) : cur.thinking,
+        modelEssay: body.modelEssay !== undefined ? !!body.modelEssay : !!cur.modelEssay,
+        timeout: body.timeout !== undefined ? Number(body.timeout) : cur.timeout,
+        apiKey: (function () {
+          if (body.apiKey === undefined) return cur.apiKey;
+          const k = String(body.apiKey).trim();
+          if (k === '__CLEAR__') return '';
+          return k !== '' ? k : cur.apiKey;
+        })()
+      };
+      await writeJson(SETTINGS_FILE, next);
+      if (typeof body.prompt === 'string' && body.prompt.trim()) {
+        if (body.prompt.trim() === '__DEFAULT__') {
+          await writeAtomic(PROMPT_FILE, DEFAULT_PROMPT);
+        } else {
+          // 用户可能粘回旧版完整提示词（末尾带输出格式段）：剥掉再存，磁盘上只留评分标准
+          const rubric = rubricOnly(body.prompt);
+          if (!rubric) {
+            return sendJson(res, 200, { ok: false, error: '提示词不能只包含输出格式要求（那部分由程序自动附加），请保留评分标准内容' });
+          }
+          await writeAtomic(PROMPT_FILE, rubric);
+        }
+      }
+      return sendJson(res, 200, { ok: true });
+    });
   }
 
   /* ---- 测试接口连通性 ---- */
@@ -1694,7 +2878,10 @@ async function handleApi(req, res, pathname, query) {
       return sendJson(res, 200, { ok: true, reply: String(reply).slice(0, 100) });
     } catch (e) {
       clearTimeout(timer);
-      return sendJson(res, 200, { ok: false, error: '请求失败：' + (e && e.message ? e.message : e) });
+      const msg = (e && e.name === 'AbortError')
+        ? '请求超时（45 秒内没有返回），接口可能不通或网络受限'
+        : '请求失败：' + (e && e.message ? e.message : e);
+      return sendJson(res, 200, { ok: false, error: msg });
     }
   }
 
@@ -1717,40 +2904,51 @@ async function handleApi(req, res, pathname, query) {
 
   /* ---- 新建批次 ---- */
   if (pathname === '/api/batch/create') {
-    const db = await loadDb();
-    const b = {
-      id: uid('b_'),
-      title: String(body.title || '').trim() || '未命名作文题',
-      className: String(body.className || '').trim(),
-      points: (Array.isArray(body.points) ? body.points : []).map((s) => String(s).trim()).filter(Boolean),
-      createdAt: new Date().toISOString(),
-      essays: []
-    };
-    db.batches.unshift(b);
-    await writeJson(DB_FILE, db);
-    return sendJson(res, 200, { ok: true, batch: b });
+    return await withData(async function () {
+      const db = await loadDb();
+      const b = {
+        id: uid('b_'),
+        title: String(body.title || '').trim() || '未命名作文题',
+        className: String(body.className || '').trim(),
+        wordLimit: String(body.wordLimit || '').trim(),
+        format: String(body.format || '').trim(),
+        points: (Array.isArray(body.points) ? body.points : []).map((s) => String(s).trim()).filter(Boolean),
+        createdAt: new Date().toISOString(),
+        essays: []
+      };
+      db.batches.unshift(b);
+      await writeJson(DB_FILE, db);
+      return sendJson(res, 200, { ok: true, batch: b });
+    });
   }
 
-  /* ---- 读取批次详情 ---- */
   /* ---- 修改批次（题目 / 默认班级 / 核心要点） ---- */
   if (pathname === '/api/batch/update') {
-    const db = await loadDb();
-    const b = findBatch(db, body.id);
-    if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
-    if (body.title !== undefined) {
-      b.title = String(body.title).trim() || '未命名作文题';
-    }
-    if (body.className !== undefined) {
-      // 只改「批次默认班级」。已批改的作文各自记着卷面上写出的班级，不会跟着变
-      // （一个批次里混了几个班的卷子时，批次班级本来就只是个默认值）。
-      b.className = String(body.className).trim();
-    }
-    if (Array.isArray(body.points)) {
-      b.points = body.points.map((s) => String(s).trim()).filter(Boolean);
-    }
-    b.updatedAt = new Date().toISOString();
-    await writeJson(DB_FILE, db);
-    return sendJson(res, 200, { ok: true, batch: b });
+    return await withData(async function () {
+      const db = await loadDb();
+      const b = findBatch(db, body.id);
+      if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+      if (body.title !== undefined) {
+        b.title = String(body.title).trim() || '未命名作文题';
+      }
+      if (body.className !== undefined) {
+        // 只改「批次默认班级」。已批改的作文各自记着卷面上写出的班级，不会跟着变
+        // （一个批次里混了几个班的卷子时，批次班级本来就只是个默认值）。
+        b.className = String(body.className).trim();
+      }
+      if (Array.isArray(body.points)) {
+        b.points = body.points.map((s) => String(s).trim()).filter(Boolean);
+      }
+      if (body.wordLimit !== undefined) {
+        b.wordLimit = String(body.wordLimit).trim();
+      }
+      if (body.format !== undefined) {
+        b.format = String(body.format).trim();
+      }
+      b.updatedAt = new Date().toISOString();
+      await writeJson(DB_FILE, db);
+      return sendJson(res, 200, { ok: true, batch: b });
+    });
   }
 
   /* ---- 读取批次详情 ---- */
@@ -1763,51 +2961,70 @@ async function handleApi(req, res, pathname, query) {
 
   /* ---- 删除批次 ---- */
   if (pathname === '/api/batch/delete') {
-    const db = await loadDb();
-    const i = db.batches.findIndex((b) => b.id === body.id);
-    if (i === -1) return sendJson(res, 404, { ok: false, error: '批次不存在' });
-    // 删除前留一份快照：误删整批（含照片）时至少记录还能找回
-    const snap = await safeSnapshot(DB_FILE, 'db', {});
-    const failed = await removeFiles(db.batches[i].essays);
-    db.batches.splice(i, 1);
-    await writeJson(DB_FILE, db);
-    return sendJson(res, 200, { ok: true, cleanupFailed: failed, uploadDir: UPLOAD_DIR, snapshot: snap });
+    return await withData(async function () {
+      const db = await loadDb();
+      const i = db.batches.findIndex((b) => b.id === body.id);
+      if (i === -1) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+      // 删除前留一份快照：误删整批（含照片）时至少记录还能找回
+      const snap = await safeSnapshot(DB_FILE, 'db', {});
+      const failed = await removeFiles(db.batches[i].essays);
+      db.batches.splice(i, 1);
+      await writeJson(DB_FILE, db);
+      return sendJson(res, 200, { ok: true, cleanupFailed: failed, uploadDir: UPLOAD_DIR, snapshot: snap });
+    });
   }
 
   /* ---- 上传照片（base64） ---- */
   if (pathname === '/api/upload') {
-    const db = await loadDb();
-    const b = findBatch(db, body.batchId);
-    if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
-    const m = /^data:(image\/[a-zA-Z+]+);base64,(.+)$/s.exec(String(body.dataUrl || ''));
-    if (!m) return sendJson(res, 400, { ok: false, error: '图片格式不正确' });
-    const ext = m[1] === 'image/png' ? '.png' : (m[1] === 'image/webp' ? '.webp' : '.jpg');
-    const id = uid('e_');
-    const file = id + ext;
-    await fsp.writeFile(path.join(UPLOAD_DIR, file), Buffer.from(m[2], 'base64'));
-    // 文件名里带姓名就先填上（教师自己的名单）。批改时模型识别到的班级 / 学号会补进空着的字段，
-    // 教师手工改过的（source = manual）不会被任何环节覆盖。
-    const fromName = nameFromFileName(body.name);
-    const essay = {
-      id,
-      no: b.essays.length + 1,
-      file,
-      mime: m[1],
-      originalName: String(body.name || ''),
-      createdAt: new Date().toISOString(),
-      status: 'pending',
-      identity: fromName
-        ? { name: fromName, className: '', seatNo: '', source: 'filename', updatedAt: new Date().toISOString() }
-        : null,
-      ai: null,
-      aiRaw: '',
-      aiError: '',
-      review: null,
-      reviewed: false
-    };
-    b.essays.push(essay);
-    await writeJson(DB_FILE, db);
-    return sendJson(res, 200, { ok: true, essay });
+    return await withData(async function () {
+      const db = await loadDb();
+      const b = findBatch(db, body.batchId);
+      if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+      const m = /^data:(image\/[a-zA-Z+]+);base64,(.+)$/s.exec(String(body.dataUrl || ''));
+      if (!m) return sendJson(res, 400, { ok: false, error: '图片格式不正确' });
+      const ext = m[1] === 'image/png' ? '.png' : (m[1] === 'image/webp' ? '.webp' : '.jpg');
+      const id = uid('e_');
+      const file = id + ext;
+      await fsp.writeFile(path.join(UPLOAD_DIR, file), Buffer.from(m[2], 'base64'));
+      // 卷首放大图（前端裁好一起传上来）：小字手写姓名单独认一次，比整页照片认小字准得多。
+      // 存成独立文件而不是只留在内存里，是为了教师事后点「识别姓名」时还能用。
+      let identityShot = '';
+      const sm = /^data:image\/[a-zA-Z+]+;base64,(.+)$/s.exec(String(body.shot || ''));
+      if (sm) {
+        identityShot = id + '_id.jpg';
+        try {
+          await fsp.writeFile(path.join(UPLOAD_DIR, identityShot), Buffer.from(sm[1], 'base64'));
+        } catch (e) { identityShot = ''; }
+      }
+      // 文件名里带姓名就先填上（教师自己的名单）。批改时模型识别到的班级 / 学号会补进空着的字段，
+      // 教师手工改过的（source = manual）不会被任何环节覆盖。
+      const fromName = nameFromFileName(body.name);
+      // 编号取「当前最大编号 + 1」。不能用 essays.length + 1：删掉中间一篇后
+      // 长度会缩回去，再上传就会和现存作文撞号，登分表按编号对卷子会认错人。
+      let maxNo = 0;
+      b.essays.forEach(function (x) { if ((x.no || 0) > maxNo) maxNo = x.no; });
+      const essay = {
+        id,
+        no: maxNo + 1,
+        file,
+        identityShot,
+        mime: m[1],
+        originalName: String(body.name || ''),
+        createdAt: new Date().toISOString(),
+        status: 'pending',
+        identity: fromName
+          ? { name: fromName, className: '', seatNo: '', source: 'filename', updatedAt: new Date().toISOString() }
+          : null,
+        ai: null,
+        aiRaw: '',
+        aiError: '',
+        review: null,
+        reviewed: false
+      };
+      b.essays.push(essay);
+      await writeJson(DB_FILE, db);
+      return sendJson(res, 200, { ok: true, essay });
+    });
   }
 
   /* ---- 批改一篇 ---- */
@@ -1815,102 +3032,174 @@ async function handleApi(req, res, pathname, query) {
     const settings = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
     if (!settings.apiKey || !settings.apiKey.trim()) return sendJson(res, 400, { ok: false, error: '尚未配置 API Key，请到「设置」填写' });
     if (!settings.baseUrl || !settings.model) return sendJson(res, 400, { ok: false, error: '尚未配置接口地址或模型名称' });
-    const prompt = await fsp.readFile(PROMPT_FILE, 'utf8').catch(() => DEFAULT_PROMPT);
+    // 评分标准来自可编辑的 prompt.txt（读不到或空文件回退内置默认）；输出格式契约永远由程序拼接
+    const rubric = rubricOnly(await fsp.readFile(PROMPT_FILE, 'utf8').catch(() => DEFAULT_PROMPT)) || DEFAULT_PROMPT;
+    const prompt = rubric + '\n\n' + OUTPUT_CONTRACT;
 
-    const db = await loadDb();
-    const b = findBatch(db, body.batchId);
-    if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
-    const e = b.essays.find((x) => x.id === body.essayId);
-    if (!e) return sendJson(res, 404, { ok: false, error: '作文记录不存在' });
+    // 先做只读预检（拿批改要用的题目与作文），404 在这里就能返回；
+    // 真正的落库都在下面的锁内重新读、重新找 —— 预检和落库之间批次/作文可能已被删除。
+    const db0 = await loadDb();
+    const b0 = findBatch(db0, body.batchId);
+    if (!b0) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+    const e0 = b0.essays.find((x) => x.id === body.essayId);
+    if (!e0) return sendJson(res, 404, { ok: false, error: '作文记录不存在' });
 
-    e.status = 'grading';
-    await writeJson(DB_FILE, db);
+    let alreadyGrading = false;
+    await withData(async function () {
+      const db = await loadDb();
+      const b = findBatch(db, body.batchId);
+      const e = b && b.essays.find((x) => x.id === body.essayId);
+      if (b && e) {
+        // 同一篇并发批改去重：已经在批改中就不要再调一次模型（浪费一次 AI 调用/费用）
+        if (e.status === 'grading') { alreadyGrading = true; return; }
+        e.status = 'grading';
+        await writeJson(DB_FILE, db);
+      }
+    });
+    if (alreadyGrading) {
+      return sendJson(res, 200, { ok: false, error: '这一篇正在批改中，请稍候再试' });
+    }
 
     try {
-      const r = await callModel(settings, prompt, b, e);
-      const db2 = await loadDb();
-      const b2 = findBatch(db2, body.batchId);
-      const e2 = b2.essays.find((x) => x.id === body.essayId);
-      if (r.ok) {
-        e2.ai = r.result;
-        e2.aiRaw = '';
-        e2.aiError = '';
-        e2.status = 'done';
-
-        // 卷面识别到的学生信息：
-        //  · 教师手工填过（manual）→ 一个字都不动
-        //  · 其它来源（文件名兜底 / 上一次识别）→ 只补空着的字段，已有的值不被覆盖。
-        //    模型偶尔认不出卷面小字（尤其竖排在装订线上的），整份覆盖会把文件名带来的姓名也清掉。
-        const si = r.result.studentInfo || {};
-        const cur = e2.identity || {};
-        if (cur.source !== 'manual') {
-          const pick = (first, second) => String(first || '').trim() || String(second || '').trim();
-          // 姓名：文件名（教师自己的名单）优先，它是姓名最可靠的来源
-          const name = pick(cur.name, si.name);
-          // 班级 / 学号：以本次识别为准。旧数据里存过「教师后台班级」被回填进来的值，
-          // 若让旧值优先，重新批改也改不掉那个错误的班级。
-          const className = pick(si.className, cur.className);
-          const seatNo = pick(si.seatNo, cur.seatNo);
-          const any = name || className || seatNo;
-          // source 只记「姓名」的出处：教师一眼能看出这个名字是手填的、文件名带出来的，还是认出来的
-          let source = 'none';
-          if (any) {
-            source = cur.name ? (cur.source || 'ai') : 'ai';
-            if (source === 'none') source = 'ai';
-          }
-          e2.identity = { name: name, className: className, seatNo: seatNo, source: source, updatedAt: new Date().toISOString() };
+      // 模型调用可能要几十秒，必须放在锁外，否则会挡住其它所有写库操作
+      const r = await callModel(settings, prompt, b0, e0);
+      return await withData(async function () {
+        const db2 = await loadDb();
+        const b2 = findBatch(db2, body.batchId);
+        const e2 = b2 && b2.essays.find((x) => x.id === body.essayId);
+        if (!b2 || !e2) {
+          return sendJson(res, 200, { ok: false, error: '批改已完成，但这篇作文或所在批次已被删除，结果未能保存。', essay: null });
         }
-        // 作文标识（标题 + 正文首句），每次批改刷新
-        e2.identifier = {
-          title: r.result.essayTitle || '',
-          firstSentence: r.result.firstSentence || ''
-        };
-        // 归入学生档案（有姓名才归）
-        e2.studentId = (e2.identity && e2.identity.name) ? await resolveStudent(b2, e2.identity) : '';
-      } else {
-        e2.status = 'error';
-        e2.aiError = r.reason || '解析失败';
-        e2.aiRaw = r.raw || '';
-      }
-      await writeJson(DB_FILE, db2);
-      return sendJson(res, 200, { ok: true, essay: e2 });
+        if (r.ok) {
+          e2.ai = r.result;
+          e2.aiRaw = '';
+          e2.aiError = '';
+          e2.status = 'done';
+
+          // 卷面识别到的学生信息：
+          //  · 教师手工填过（manual）→ 一个字都不动
+          //  · 其它来源（文件名兜底 / 上一次识别）→ 只补空着的字段，已有的值不被覆盖。
+          //    模型偶尔认不出卷面小字（尤其竖排在装订线上的），整份覆盖会把文件名带来的姓名也清掉。
+          const si = r.result.studentInfo || {};
+          const cur = e2.identity || {};
+          if (cur.source !== 'manual') {
+            const pick = (first, second) => String(first || '').trim() || String(second || '').trim();
+            // 姓名：文件名（教师自己的名单）优先，它是姓名最可靠的来源
+            const name = pick(cur.name, si.name);
+            // 班级 / 学号：以本次识别为准。旧数据里存过「教师后台班级」被回填进来的值，
+            // 若让旧值优先，重新批改也改不掉那个错误的班级。
+            const className = pick(si.className, cur.className);
+            const seatNo = pick(si.seatNo, cur.seatNo);
+            const any = name || className || seatNo;
+            // source 只记「姓名」的出处：教师一眼能看出这个名字是手填的、文件名带出来的，还是认出来的
+            let source = 'none';
+            if (any) {
+              source = cur.name ? (cur.source || 'ai') : 'ai';
+              if (source === 'none') source = 'ai';
+            }
+            e2.identity = { name: name, className: className, seatNo: seatNo, source: source, updatedAt: new Date().toISOString() };
+          }
+          // 作文标识（标题 + 正文首句），每次批改刷新
+          e2.identifier = {
+            title: r.result.essayTitle || '',
+            firstSentence: r.result.firstSentence || ''
+          };
+          // 卷面姓名没认出来时，再单独跑一次「卷首放大图」识别，并用班级名单核定。
+          // 姓名认错会把 A 的成绩记到 B 头上，值得多花这一次图片请求；认出来了就不重复花钱。
+          if (!((e2.identity || {}).name) && e2.identityShot && settings.apiKey) {
+            try {
+              const sc = await readEssayIdentity(settings, b2, e2);
+              if (sc.ok) applyIdentityScan(e2, sc.merged, sc.read, false);
+            } catch (err) { /* 姓名识别失败不影响批改结果 */ }
+          }
+          // 归入学生档案（有姓名才归）
+          e2.studentId = (e2.identity && e2.identity.name) ? await resolveStudent(b2, e2.identity) : '';
+        } else {
+          e2.status = 'error';
+          e2.aiError = r.reason || '解析失败';
+          e2.aiRaw = r.raw || '';
+        }
+        await writeJson(DB_FILE, db2);
+        return sendJson(res, 200, { ok: true, essay: e2 });
+      });
     } catch (err) {
-      const db2 = await loadDb();
-      const b2 = findBatch(db2, body.batchId);
-      const e2 = b2.essays.find((x) => x.id === body.essayId);
-      if (e2) { e2.status = 'error'; e2.aiError = String(err.message || err); }
-      await writeJson(DB_FILE, db2);
-      return sendJson(res, 200, { ok: false, error: String(err.message || err), essay: e2 });
+      return await withData(async function () {
+        const db2 = await loadDb();
+        const b2 = findBatch(db2, body.batchId);
+        const e2 = b2 && b2.essays.find((x) => x.id === body.essayId);
+        if (e2) {
+          e2.status = 'error';
+          e2.aiError = String(err.message || err);
+          await writeJson(DB_FILE, db2);
+        }
+        return sendJson(res, 200, { ok: false, error: String(err.message || err), essay: e2 || null });
+      });
     }
   }
 
   /* ---- 教师复核保存 ---- */
   if (pathname === '/api/review') {
-    const db = await loadDb();
-    const b = findBatch(db, body.batchId);
-    if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
-    const e = b.essays.find((x) => x.id === body.essayId);
-    if (!e) return sendJson(res, 404, { ok: false, error: '作文记录不存在' });
-    e.review = body.review || null;
-    e.reviewed = !!(body.review && body.review.confirmed);
-    await writeJson(DB_FILE, db);
-    return sendJson(res, 200, { ok: true, essay: e });
+    return await withData(async function () {
+      const db = await loadDb();
+      const b = findBatch(db, body.batchId);
+      if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+      const e = b.essays.find((x) => x.id === body.essayId);
+      if (!e) return sendJson(res, 404, { ok: false, error: '作文记录不存在' });
+      e.review = body.review || null;
+      e.reviewed = !!(body.review && body.review.confirmed);
+      await writeJson(DB_FILE, db);
+      return sendJson(res, 200, { ok: true, essay: e });
+    });
   }
 
   /* ---- 删除单篇 ---- */
   if (pathname === '/api/essay/delete') {
-    const db = await loadDb();
-    const b = findBatch(db, body.batchId);
-    if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
-    const i = b.essays.findIndex((x) => x.id === body.essayId);
-    let failed = 0;
-    if (i > -1) {
-      await safeSnapshot(DB_FILE, 'db', {});
-      failed = await removeFiles([b.essays[i]]);
-      b.essays.splice(i, 1);
-    }
-    await writeJson(DB_FILE, db);
-    return sendJson(res, 200, { ok: true, cleanupFailed: failed, uploadDir: UPLOAD_DIR });
+    return await withData(async function () {
+      const db = await loadDb();
+      const b = findBatch(db, body.batchId);
+      if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+      const i = b.essays.findIndex((x) => x.id === body.essayId);
+      let failed = 0;
+      if (i > -1) {
+        await safeSnapshot(DB_FILE, 'db', {});
+        failed = await removeFiles([b.essays[i]]);
+        b.essays.splice(i, 1);
+      }
+      await writeJson(DB_FILE, db);
+      return sendJson(res, 200, { ok: true, cleanupFailed: failed, uploadDir: UPLOAD_DIR });
+    });
+  }
+
+  /* ---- 雷同文检测：纯本地比对，不调用模型、不花钱 ---- */
+  if (pathname === '/api/dup/scan') {
+    return await withData(async function () {
+      const db = await loadDb();
+      const b = findBatch(db, body.batchId);
+      if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+      b.dupScan = dupBuildScan(b);
+      await writeJson(DB_FILE, db);
+      return sendJson(res, 200, { ok: true, dupScan: b.dupScan });
+    });
+  }
+
+  if (pathname === '/api/dup/review') {
+    return await withData(async function () {
+      const db = await loadDb();
+      const b = findBatch(db, body.batchId);
+      if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+      const key = String(body.key || '');
+      const verdict = String(body.verdict || '');
+      if (!key) return sendJson(res, 200, { ok: false, error: '缺少对子标识' });
+      if (['', 'confirmed', 'dismissed'].indexOf(verdict) === -1) {
+        return sendJson(res, 200, { ok: false, error: 'verdict 取值不正确' });
+      }
+      b.dupReviews = b.dupReviews || {};
+      if (verdict) b.dupReviews[key] = verdict; else delete b.dupReviews[key];
+      // 重算一次，让角标 / 概览数字跟着变
+      b.dupScan = dupBuildScan(b);
+      await writeJson(DB_FILE, db);
+      return sendJson(res, 200, { ok: true, dupScan: b.dupScan });
+    });
   }
 
   /* ---- 为某一篇生成优化范文 ---- */
@@ -1919,21 +3208,26 @@ async function handleApi(req, res, pathname, query) {
     if (!settings.apiKey || !settings.apiKey.trim()) {
       return sendJson(res, 200, { ok: false, error: '尚未配置 API Key，请到「设置」填写' });
     }
-    const db = await loadDb();
-    const b = findBatch(db, body.batchId);
-    if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
-    const e = b.essays.find((x) => x.id === body.essayId);
-    if (!e) return sendJson(res, 404, { ok: false, error: '作文记录不存在' });
+    const db0 = await loadDb();
+    const b0 = findBatch(db0, body.batchId);
+    if (!b0) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+    const e0 = b0.essays.find((x) => x.id === body.essayId);
+    if (!e0) return sendJson(res, 404, { ok: false, error: '作文记录不存在' });
 
     try {
-      const r = await callModelForEssay(settings, b, e, eff(e));
+      const r = await callModelForEssay(settings, b0, e0, eff(e0));
       if (!r.ok) return sendJson(res, 200, { ok: false, error: r.reason, raw: r.raw });
-      const db2 = await loadDb();
-      const b2 = findBatch(db2, body.batchId);
-      const e2 = b2.essays.find((x) => x.id === body.essayId);
-      e2.modelEssayRes = Object.assign({}, r.result, { createdAt: new Date().toISOString() });
-      await writeJson(DB_FILE, db2);
-      return sendJson(res, 200, { ok: true, essay: e2 });
+      return await withData(async function () {
+        const db2 = await loadDb();
+        const b2 = findBatch(db2, body.batchId);
+        const e2 = b2 && b2.essays.find((x) => x.id === body.essayId);
+        if (!b2 || !e2) {
+          return sendJson(res, 200, { ok: false, error: '范文已生成，但这篇作文或所在批次已被删除，结果未能保存。' });
+        }
+        e2.modelEssayRes = Object.assign({}, r.result, { createdAt: new Date().toISOString() });
+        await writeJson(DB_FILE, db2);
+        return sendJson(res, 200, { ok: true, essay: e2 });
+      });
     } catch (err) {
       return sendJson(res, 200, { ok: false, error: String(err.message || err) });
     }
@@ -1941,73 +3235,181 @@ async function handleApi(req, res, pathname, query) {
 
   /* ---- 本地补录作文标识（不调 AI，零成本） ---- */
   if (pathname === '/api/backfill') {
-    const db = await loadDb();
-    const b = findBatch(db, body.batchId);
-    if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
-    let filled = 0;
-    b.essays.forEach(function (e) {
-      const r = e.ai || {};
-      const idf = e.identifier || {};
-      if ((idf.title || idf.firstSentence) || !r.transcription) return;
-      const d = deriveIdentifier(r.transcription);
-      if (d.title || d.firstSentence) {
-        e.identifier = { title: d.title, firstSentence: d.firstSentence, source: 'derive' };
-        filled++;
-      }
-    });
-    // 顺便补全 identity 占位，让前台区分「从未识别」和「识别了但没写」
-    b.essays.forEach(function (e) {
-      if (!e.identity && (e.ai || e.review)) e.identity = { name: '', className: '', seatNo: '', source: 'none' };
-    });
-    // 再补姓名：早先版本上传时没有从文件名取姓名，老数据这里补上（教师手填过的不动，
-    // 已经认出姓名的不动）。文件名是教师自己的名单，比认卷面上竖排的小字可靠。
-    let named = 0;
-    b.essays.forEach(function (e) {
-      const idt = e.identity || {};
-      if (idt.source === 'manual') return;
-      if (String(idt.name || '').trim()) return;
-      const nm = nameFromFileName(e.originalName);
-      if (!nm) return;
-      e.identity = Object.assign({}, idt, { name: nm, source: 'filename', updatedAt: new Date().toISOString() });
-      named++;
-    });
-    if (filled || named) await writeJson(DB_FILE, db);
-    const rebuilt = await rebuildStudents();
-    return sendJson(res, 200, {
-      ok: true, filled: filled, named: named,
-      students: rebuilt.students, linked: rebuilt.linked
+    return await withData(async function () {
+      const db = await loadDb();
+      const b = findBatch(db, body.batchId);
+      if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+      let filled = 0;
+      b.essays.forEach(function (e) {
+        const r = e.ai || {};
+        const idf = e.identifier || {};
+        if ((idf.title || idf.firstSentence) || !r.transcription) return;
+        const d = deriveIdentifier(r.transcription);
+        if (d.title || d.firstSentence) {
+          e.identifier = { title: d.title, firstSentence: d.firstSentence, source: 'derive' };
+          filled++;
+        }
+      });
+      // 顺便补全 identity 占位，让前台区分「从未识别」和「识别了但没写」
+      b.essays.forEach(function (e) {
+        if (!e.identity && (e.ai || e.review)) e.identity = { name: '', className: '', seatNo: '', source: 'none' };
+      });
+      // 再补姓名：早先版本上传时没有从文件名取姓名，老数据这里补上（教师手填过的不动，
+      // 已经认出姓名的不动）。文件名是教师自己的名单，比认卷面上竖排的小字可靠。
+      let named = 0;
+      b.essays.forEach(function (e) {
+        const idt = e.identity || {};
+        if (idt.source === 'manual') return;
+        if (String(idt.name || '').trim()) return;
+        const nm = nameFromFileName(e.originalName);
+        if (!nm) return;
+        e.identity = Object.assign({}, idt, { name: nm, source: 'filename', updatedAt: new Date().toISOString() });
+        named++;
+      });
+      // 再有就是「只认出考号/学号、没认出姓名」的：拿班级名单把姓名定下来。
+      // 考号是阿拉伯数字，模型认数字远比认草书汉字准；名单里一个号对一个人，错不了。
+      const rosters = await loadRosters();
+      b.essays.forEach(function (e) {
+        const idt = e.identity || {};
+        if (idt.source === 'manual') return;
+        if (String(idt.name || '').trim()) return;
+        if (!String(idt.seatNo || '').trim()) return;
+        const merged = reconcileWithRoster(rosters, idt.className || b.className || '',
+          { name: '', className: idt.className, seatNo: idt.seatNo, candidates: [] });
+        if (!merged.rosterName) return;
+        e.identity = Object.assign({}, idt, {
+          name: merged.rosterName, source: 'roster', updatedAt: new Date().toISOString()
+        });
+        named++;
+      });
+      if (filled || named) await writeJson(DB_FILE, db);
+      const rebuilt = await rebuildStudents();
+      return sendJson(res, 200, {
+        ok: true, filled: filled, named: named,
+        students: rebuilt.students, linked: rebuilt.linked
+      });
     });
   }
 
   /* ---- 一键填写班级：把班级名批量填到这一批的作文上 ----
-     一个批次里混了几个班的卷子时用得上。只填空白的，不会动已经认出来的班级；
-     选「全部改成」才会覆盖。填完照样按「教师填写」之外的来源保留，重新批改时
-     若卷面上识别到班级，仍会以识别结果为准。 */
+     勾选模式（mode = 'selected' + essayIds）只填勾中的篇目，已有班级也覆盖 ——
+     勾哪些是教师在登分表里明确选好的，不需要再像 all 模式那样 confirm。
+     旧模式保留兼容：blank = 只填空白，all = 全部覆盖。 */
   if (pathname === '/api/class/fill') {
-    const db = await loadDb();
-    const b = findBatch(db, body.batchId);
-    if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
-    const cls = String(body.className || '').trim();
-    if (!cls) return sendJson(res, 200, { ok: false, error: '请先填写班级名称' });
-    const all = body.mode === 'all';
-    let filled = 0;
-    b.essays.forEach(function (e) {
-      const idt = e.identity || {};
-      const has = String(idt.className || '').trim();
-      if (!all && has) return;                       // 只填空白
-      if (!all && idt.source === 'manual' && idt.name) return;
-      if (has === cls) return;
-      e.identity = Object.assign({}, idt, {
-        className: cls,
-        updatedAt: new Date().toISOString()
+    return await withData(async function () {
+      const db = await loadDb();
+      const b = findBatch(db, body.batchId);
+      if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+      const cls = String(body.className || '').trim();
+      if (!cls) return sendJson(res, 200, { ok: false, error: '请先填写班级名称' });
+      const all = body.mode === 'all';
+      const selected = all ? null
+        : (body.mode === 'selected' ? new Set((Array.isArray(body.essayIds) ? body.essayIds : []).map(String)) : null);
+      if (body.mode === 'selected' && !selected.size) {
+        return sendJson(res, 200, { ok: false, error: '还没有勾选任何一篇作文' });
+      }
+      let filled = 0;
+      b.essays.forEach(function (e) {
+        const idt = e.identity || {};
+        const has = String(idt.className || '').trim();
+        if (selected ? !selected.has(String(e.id)) : (!all && has)) {
+          return;                                           // 只填空白：班级还空着的都要填，
+                                                           // 不看姓名是手填的还是认出来的
+        }
+        if (has === cls) return;
+        e.identity = Object.assign({}, idt, {
+          className: cls,
+          updatedAt: new Date().toISOString()
+        });
+        filled++;
       });
-      filled++;
+      if (filled) {
+        await writeJson(DB_FILE, db);
+        await rebuildStudents();       // 班级变了，学生档案的归并键跟着变
+      }
+      return sendJson(res, 200, { ok: true, filled: filled });
     });
-    if (filled) {
+  }
+
+  /* ---- 删除学生档案：连同名下作文一起删除（含照片与批改结果），不可恢复 ----
+     之所以连作文删：只删档案清姓名的老做法会被 /api/backfill 用卷面残留的
+     考号 + 班级名单把姓名「恢复」回来并重建档案（删除看起来不生效）；
+     作文删掉后没有任何残留可复活。命中范围：studentId 关联的作文，
+     外加「姓名＋班级能对上」但还没归档的散篇。支持 ids 数组批量删。 */
+  if (pathname === '/api/student/delete') {
+    return await withData(async function () {
+      const store = await loadStudents();
+      const ids = (Array.isArray(body.ids) ? body.ids : [body.id]).map(String).filter(Boolean);
+      if (!ids.length) return sendJson(res, 200, { ok: false, error: '没有指定要删除的学生' });
+      const set = new Set(ids);
+      const keys = new Set();
+      store.students.forEach(function (s) {
+        if (!set.has(s.id)) return;
+        const k = studentKey(s.className, s.name);
+        if (k) keys.add(k);
+      });
+      const db = await loadDb();
+      let deleted = 0, removedEssays = 0, cleanupFailed = 0;
+      const names = [];
+      store.students.forEach(function (s) {
+        if (set.has(s.id)) { names.push(s.name); deleted++; }
+      });
+      if (!deleted) return sendJson(res, 404, { ok: false, error: '学生档案不存在' });
+      for (const b of db.batches) {
+        const keep = [];
+        for (const e of b.essays) {
+          const idt = e.identity || {};
+          const k = idt.name ? studentKey(idt.className, idt.name) : '';
+          const isHis = (e.studentId && set.has(String(e.studentId))) || (k && keys.has(k));
+          if (!isHis) { keep.push(e); continue; }
+          removedEssays++;
+          cleanupFailed += await removeFiles([e]);
+        }
+        b.essays = keep;
+      }
+      store.students = store.students.filter(function (x) { return !set.has(x.id); });
       await writeJson(DB_FILE, db);
-      await rebuildStudents();       // 班级变了，学生档案的归并键跟着变
-    }
-    return sendJson(res, 200, { ok: true, filled: filled });
+      await writeJson(STUDENTS_FILE, store);
+      return sendJson(res, 200, {
+        ok: true, deleted: deleted, removedEssays: removedEssays,
+        cleanupFailed: cleanupFailed, names: names
+      });
+    });
+  }
+
+  /* ---- 批量建立学生档案：还没批改到作文的学生先建档（如开学初录全班名单） ----
+     文本格式与班级名单一致：每行一个，支持「24 同学A」「同学A 24」「同学A」。
+     manual 标记让这些零作文档案不会被 rebuildStudents 当残留清掉；
+     之后批改到他们的作文时，按「班级＋姓名」自动并入同一条档案。
+     已存在的同名同班学生只补空着的学号，不重复建档。 */
+  if (pathname === '/api/student/batch-create') {
+    return await withData(async function () {
+      const store = await loadStudents();
+      const className = String(body.className || '').trim();
+      const items = parseRosterText(body.text || '');
+      if (!items.length) {
+        return sendJson(res, 200, { ok: false, error: '没有解析出任何学生。每行一个，可写「姓名」「学号 姓名」或「姓名 学号」。' });
+      }
+      const now = new Date().toISOString();
+      let added = 0, merged = 0;
+      items.forEach(function (it) {
+        const key = studentKey(className, it.name);
+        const hit = key ? store.students.find(function (s) { return s.key === key; }) : null;
+        if (hit) {
+          if (!hit.seatNo && it.seatNo) hit.seatNo = it.seatNo;
+          hit.updatedAt = now;
+          merged++;
+          return;
+        }
+        store.students.push({
+          id: uid('s_'), key: key, name: it.name, className: className, seatNo: it.seatNo,
+          manual: true, createdAt: now, updatedAt: now
+        });
+        added++;
+      });
+      await writeJson(STUDENTS_FILE, store);
+      return sendJson(res, 200, { ok: true, added: added, merged: merged, total: items.length });
+    });
   }
 
   /* ---- 班级共性分析 + 教学建议（AI 生成，纯文本，成本低） ---- */
@@ -2015,25 +3417,28 @@ async function handleApi(req, res, pathname, query) {
     const settings = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
     if (!settings.apiKey || !settings.apiKey.trim()) return sendJson(res, 200, { ok: false, error: '尚未配置 API Key，请到「设置」填写' });
     if (!settings.baseUrl || !settings.model) return sendJson(res, 200, { ok: false, error: '尚未配置接口地址或模型名称' });
-    const db = await loadDb();
-    const b = findBatch(db, body.batchId);
-    if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
-    if (!b.essays.some(function (e) { return hasResult(e); })) {
+    const db0 = await loadDb();
+    const b0 = findBatch(db0, body.batchId);
+    if (!b0) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+    if (!b0.essays.some(function (e) { return hasResult(e); })) {
       return sendJson(res, 200, { ok: false, error: '这一批还没有批改结果，先批改完再生成' });
     }
     try {
-      const parsed = await callTextModel(settings, CLASS_PROMPT, buildClassUserText(b));
+      const parsed = await callTextModel(settings, CLASS_PROMPT, buildClassUserText(b0));
       const out = {
         commonStrengths: toStrArr(parsed.commonStrengths || parsed.strengths).slice(0, 2),
         commonProblems: toStrArr(parsed.commonProblems || parsed.issues).slice(0, 4),
         guidance: toStrArr(parsed.guidance || parsed.suggestions || parsed.advice).slice(0, 5),
         createdAt: new Date().toISOString()
       };
-      const db2 = await loadDb();
-      const b2 = findBatch(db2, body.batchId);
-      b2.classAnalysis = out;
-      await writeJson(DB_FILE, db2);
-      return sendJson(res, 200, { ok: true, classAnalysis: out });
+      return await withData(async function () {
+        const db2 = await loadDb();
+        const b2 = findBatch(db2, body.batchId);
+        if (!b2) return sendJson(res, 200, { ok: false, error: '批次已被删除，分析结果未能保存。' });
+        b2.classAnalysis = out;
+        await writeJson(DB_FILE, db2);
+        return sendJson(res, 200, { ok: true, classAnalysis: out });
+      });
     } catch (err) {
       return sendJson(res, 200, { ok: false, error: String(err.message || err) });
     }
@@ -2041,27 +3446,309 @@ async function handleApi(req, res, pathname, query) {
 
   /* ---- 教师订正卷面学生信息 ---- */
   if (pathname === '/api/identity') {
-    const db = await loadDb();
-    const b = findBatch(db, body.batchId);
-    if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
-    const e = b.essays.find((x) => x.id === body.essayId);
-    if (!e) return sendJson(res, 404, { ok: false, error: '作文记录不存在' });
-    const src = body.identity || {};
-    const name = String(src.name || '').trim();
-    const className = String(src.className || '').trim();
-    const seatNo = String(src.seatNo || '').trim();
-    const any = name || className || seatNo;
-    e.identity = {
-      name: name,
-      className: className,
-      seatNo: seatNo,
-      source: any ? 'manual' : 'none',
-      updatedAt: new Date().toISOString()
-    };
-    // 同步进学生档案（跨批次归并）
-    e.studentId = name ? await resolveStudent(b, e.identity) : '';
-    await writeJson(DB_FILE, db);
-    return sendJson(res, 200, { ok: true, essay: e });
+    return await withData(async function () {
+      const db = await loadDb();
+      const b = findBatch(db, body.batchId);
+      if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+      const e = b.essays.find((x) => x.id === body.essayId);
+      if (!e) return sendJson(res, 404, { ok: false, error: '作文记录不存在' });
+      const src = body.identity || {};
+      const name = String(src.name || '').trim();
+      const className = String(src.className || '').trim();
+      const seatNo = String(src.seatNo || '').trim();
+      const any = name || className || seatNo;
+      e.identity = {
+        name: name,
+        className: className,
+        seatNo: seatNo,
+        source: any ? 'manual' : 'none',
+        updatedAt: new Date().toISOString()
+      };
+      // 教师已经拍板了，之前识别出来的候选就没有用了
+      e.nameCandidates = [];
+      // 同步进学生档案（跨批次归并）
+      e.studentId = name ? await resolveStudent(b, e.identity) : '';
+      await writeJson(DB_FILE, db);
+      return sendJson(res, 200, { ok: true, essay: e });
+    });
+  }
+
+  /* ---- 单独识别一卷的姓名 / 班级 / 考号（卷首放大图 + 班级名单核对） ----
+     批改时若没认出姓名会自动跑一次；教师也可以在详情里点「识别姓名」重跑。
+     传 force: true 表示「以这次识别为准」，连 AI 上一次认出来的姓名也允许改掉。 */
+  if (pathname === '/api/identity/scan') {
+    const settings = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
+    if (!settings.apiKey || !settings.apiKey.trim()) {
+      return sendJson(res, 200, { ok: false, error: '尚未配置 API Key，请到「设置」填写' });
+    }
+    const db0 = await loadDb();
+    const b0 = findBatch(db0, body.batchId);
+    if (!b0) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+    const e0 = b0.essays.find((x) => x.id === body.essayId);
+    if (!e0) return sendJson(res, 404, { ok: false, error: '作文记录不存在' });
+    try {
+      // 识别（含一次模型请求）在锁外跑，识别完再进锁落库
+      const r = await readEssayIdentity(settings, b0, e0);
+      if (!r.ok) return sendJson(res, 200, { ok: false, error: r.error, raw: r.raw });
+      return await withData(async function () {
+        const db = await loadDb();
+        const b = findBatch(db, body.batchId);
+        const e = b && b.essays.find((x) => x.id === body.essayId);
+        if (!b || !e) {
+          return sendJson(res, 200, { ok: false, error: '识别已完成，但这篇作文或所在批次已被删除，结果未能保存。' });
+        }
+        const out = applyIdentityScan(e, r.merged, r.read, !!body.force);
+        e.studentId = (e.identity && e.identity.name) ? await resolveStudent(b, e.identity) : '';
+        await writeJson(DB_FILE, db);
+        return sendJson(res, 200, {
+          ok: true, essay: e, candidates: out.candidates, scan: out.scan,
+          hadShot: r.hadShot
+        });
+      });
+    } catch (err) {
+      return sendJson(res, 200, { ok: false, error: String(err.message || err) });
+    }
+  }
+
+  /* ---- 班级名单：读 / 存 ----
+     GET  /api/class/list?className=九二班 → 返回该班名单与原文
+     POST /api/class/list { className, text } → 覆盖保存（换行分隔，一行一人） */
+  if (pathname === '/api/class/list') {
+    const store = await loadRosters();
+    if (req.method === 'GET') {
+      const className = String(query.get('className') || '').trim();
+      const cls = rosterOf(store, className);
+      return sendJson(res, 200, {
+        ok: true,
+        className: cls ? cls.className : className,
+        students: cls ? cls.students : [],
+        classes: store.classes.map(function (c) {
+          return { className: c.className, count: c.students.length, updatedAt: c.updatedAt || '' };
+        })
+      });
+    }
+    const className = String(body.className || '').trim();
+    if (!className) return sendJson(res, 200, { ok: false, error: '请先填写班级名称' });
+    return await withData(async function () {
+      const store = await loadRosters();
+      const students = parseRosterText(body.text);
+      const key = normKey(className);
+      const rest = store.classes.filter(function (c) { return normKey(c.className) !== key; });
+      // 空文本 = 清空名单但保留班级（要删班走「删除班级」，那会连学生档案一起处理）
+      rest.push({ className: className, students: students, updatedAt: new Date().toISOString() });
+      const next = { classes: rest };
+      await writeJson(ROSTERS_FILE, next);
+      return sendJson(res, 200, { ok: true, className: className, students: students, saved: students.length });
+    });
+  }
+
+  /* ---- 学生档案总览 ---- */
+  /* ---- 班级添加 / 删除 --------------------------------------------------
+     添加：先建一个空班（名单稍后贴，或用花名册导入），班级概览与班级下拉立刻能看到。
+     删除：连学生档案带名下作文（含照片）一起删，删前留 db 快照；带 expectedStudents
+     人数核对，防止确认弹窗之后数据又变了导致误删。 */
+  if (pathname === '/api/class/add') {
+    return await withData(async function () {
+      const className = String(body.className || '').trim();
+      if (!className) return sendJson(res, 200, { ok: false, error: '请先填写班级名称' });
+      const store = await loadRosters();
+      const k = normKey(className);
+      if (store.classes.some(function (c) { return normKey(c.className) === k; })) {
+        return sendJson(res, 200, { ok: true, existed: true });
+      }
+      store.classes.push({ className: className, students: [], updatedAt: new Date().toISOString() });
+      await writeJson(ROSTERS_FILE, store);
+      return sendJson(res, 200, { ok: true });
+    });
+  }
+
+  if (pathname === '/api/class/delete') {
+    return await withData(async function () {
+      const className = String(body.className || '').trim();
+      if (!className) return sendJson(res, 200, { ok: false, error: '请先指定班级' });
+      const k = normKey(className);
+      const store = await loadRosters();
+      const students = await loadStudents();
+      const targets = students.students.filter(function (s) { return normKey(s.className) === k; });
+      if (Number(body.expectedStudents) !== targets.length) {
+        return sendJson(res, 200, {
+          ok: false,
+          error: '该班学生人数与确认时对不上（当前 ' + targets.length + ' 名），请刷新后重试'
+        });
+      }
+      await safeSnapshot(DB_FILE, 'db', {});
+      const ids = new Set(targets.map(function (s) { return s.id; }));
+      const keys = new Set();
+      targets.forEach(function (s) {
+        const kk = studentKey(s.className, s.name);
+        if (kk) keys.add(kk);
+      });
+      const db = await loadDb();
+      let removedEssays = 0, cleanupFailed = 0, clearedBatches = 0;
+      const involvedIds = new Set();   // 被删作文牵连的学生（含按默认班级归入、档案班级为空的）
+      const involvedKeys = new Set();
+      for (const b of db.batches) {
+        // 这个班可能是批次的「默认班级」：默认归入它的、还没识别出自有班级的作文也算这个班的
+        const batchIsHis = normKey(b.className) === k;
+        const keep = [];
+        for (const e of b.essays) {
+          const idt = e.identity || {};
+          const ownCls = String(idt.className || '').trim();
+          const ek = idt.name ? studentKey(idt.className, idt.name) : '';
+          const isHis = (e.studentId && ids.has(String(e.studentId))) ||              // 档案关联
+            (ek && keys.has(ek)) ||                                                    // 姓名＋班级对得上
+            normKey(ownCls) === k ||                                                  // 卷面上写的就是这个班
+            (batchIsHis && !ownCls);                                                   // 没写班级、按批次默认归入
+          if (isHis) {
+            if (e.studentId) involvedIds.add(String(e.studentId));
+            if (ek) involvedKeys.add(ek);
+            removedEssays++;
+            cleanupFailed += await removeFiles([e]);
+            continue;
+          }
+          keep.push(e);
+        }
+        b.essays = keep;
+        // 清掉批次上的默认班级：否则空班级还会出现在班级概览与班级下拉里
+        if (batchIsHis) { b.className = ''; clearedBatches++; }
+      }
+      // 牵连档案清理：因这次删除而名下再无任何作文的学生档案一并删掉
+      // （比如班级为空、按批次默认班级归入的学生）；还有别的作文挂着的保留
+      const linkedIds = new Set();
+      const linkedKeys = new Set();
+      db.batches.forEach(function (b) {
+        b.essays.forEach(function (e) {
+          const idt = e.identity || {};
+          if (e.studentId) linkedIds.add(String(e.studentId));
+          const kk = idt.name ? studentKey(idt.className, idt.name) : '';
+          if (kk) linkedKeys.add(kk);
+        });
+      });
+      let cleanedArchives = 0;
+      students.students = students.students.filter(function (s) {
+        if (ids.has(s.id)) return false;
+        const involved = involvedIds.has(String(s.id)) || (s.key && involvedKeys.has(s.key));
+        if (!involved) return true;
+        const stillHas = linkedIds.has(String(s.id)) || (s.key && linkedKeys.has(s.key));
+        if (stillHas) return true;
+        cleanedArchives++;
+        return false;
+      });
+      store.classes = store.classes.filter(function (c) { return normKey(c.className) !== k; });
+      await writeJson(DB_FILE, db);
+      await writeJson(STUDENTS_FILE, students);
+      await writeJson(ROSTERS_FILE, store);
+      return sendJson(res, 200, {
+        ok: true, deletedStudents: targets.length,
+        removedEssays: removedEssays, clearedBatches: clearedBatches,
+        cleanedArchives: cleanedArchives, cleanupFailed: cleanupFailed
+      });
+    });
+  }
+
+  /* ---- 花名册文件导入：xlsx/csv 提取文本 → AI 识别（格式不固定）→ 预览；确认后应用 ---- */
+  if (pathname === '/api/roster/import-preview') {
+    const settings = Object.assign({}, DEFAULT_SETTINGS, await readJson(SETTINGS_FILE, {}));
+    if (!settings.apiKey || !settings.apiKey.trim()) {
+      return sendJson(res, 200, { ok: false, error: '尚未配置 API Key：花名册识别要用一次文本模型，请到「设置」填写后再导入' });
+    }
+    if (!settings.baseUrl || !settings.model) {
+      return sendJson(res, 200, { ok: false, error: '尚未配置接口地址或模型名称，请到「设置」填写后再导入' });
+    }
+    const b64 = String(body.dataBase64 || '').replace(/^data:[^,]*,/, '');
+    const buf = Buffer.from(b64, 'base64');
+    if (!buf.length) return sendJson(res, 200, { ok: false, error: '文件内容是空的' });
+    if (buf.length > 8 * 1024 * 1024) return sendJson(res, 200, { ok: false, error: '文件太大（超过 8MB），请拆分后再上传' });
+    let text;
+    try {
+      text = rosterFileToText(String(body.name || ''), buf);
+    } catch (err) {
+      return sendJson(res, 200, { ok: false, error: String(err.message || err) });
+    }
+    text = text.replace(/[ \t]+\n/g, '\n').trim();
+    if (!text) return sendJson(res, 200, { ok: false, error: '文件里没有读到任何文本内容' });
+    const clipped = text.length > 9000;
+    try {
+      const parsed = await callTextModel(settings, ROSTER_IMPORT_PROMPT,
+        '以下是花名册文件内容' + (clipped ? '（过长，已截断）' : '') + '，请识别出班级分组与学生：\n\n' + text.slice(0, 9000));
+      const groups = (Array.isArray(parsed.groups) ? parsed.groups : []).map(function (g) {
+        return {
+          className: String(g.className || '').trim(),
+          students: (Array.isArray(g.students) ? g.students : []).map(function (s) {
+            return { seatNo: digitsOf(s.seatNo || s.no || '').slice(0, 8), name: String(s.name || '').trim().replace(/[()（）]/g, '') };
+          }).filter(function (s) {
+            return /^[\u4e00-\u9fa5·]{2,4}$/.test(s.name) && !NOT_A_NAME.test(s.name);
+          })
+        };
+      }).filter(function (g) { return g.className && g.students.length; });
+      if (!groups.length) {
+        return sendJson(res, 200, { ok: false, error: 'AI 没有从文件里识别出任何学生，换一份更清晰的花名册或改用「批量添加」手动粘贴' });
+      }
+      return sendJson(res, 200, { ok: true, groups: groups, clipped: clipped, headText: text.slice(0, 200) });
+    } catch (err) {
+      return sendJson(res, 200, { ok: false, error: 'AI 识别失败：' + String(err.message || err) });
+    }
+  }
+
+  if (pathname === '/api/roster/import-apply') {
+    return await withData(async function () {
+      let groups = Array.isArray(body.groups) ? body.groups : [];
+      if (!groups.length) return sendJson(res, 200, { ok: false, error: '没有要导入的班级' });
+      // 同一个班可能出现多个组（比如多个 sheet 都是九(2)）：先按班合并去重，后到的组不能把前面的名单顶掉
+      const byCls = {};
+      const order = [];
+      groups.forEach(function (g) {
+        const className = String(g.className || '').trim();
+        if (!className) return;
+        const k = normKey(className);
+        if (!byCls[k]) { byCls[k] = { className: className, seen: {}, students: [] }; order.push(k); }
+        (Array.isArray(g.students) ? g.students : []).forEach(function (s) {
+          const name = String(s.name || '').trim().replace(/[()（）]/g, '');
+          if (!/^[\u4e00-\u9fa5·]{2,4}$/.test(name) || NOT_A_NAME.test(name)) return;
+          if (byCls[k].seen[name]) return;
+          byCls[k].seen[name] = 1;
+          byCls[k].students.push({ seatNo: digitsOf(s.seatNo || '').slice(0, 8), name: name });
+        });
+      });
+      groups = order.map(function (k) { return byCls[k]; });
+      const store = await loadRosters();
+      const students = await loadStudents();
+      const now = new Date().toISOString();
+      let added = 0, merged = 0;
+      const classes = [];
+      for (const g of groups) {
+        const className = String(g.className || '').trim();
+        const items = (Array.isArray(g.students) ? g.students : []).map(function (s) {
+          return { seatNo: digitsOf(s.seatNo || '').slice(0, 8), name: String(s.name || '').trim().replace(/[()（）]/g, '') };
+        }).filter(function (s) {
+          return className && /^[\u4e00-\u9fa5·]{2,4}$/.test(s.name) && !NOT_A_NAME.test(s.name);
+        });
+        if (!items.length) continue;
+        const k = normKey(className);
+        store.classes = store.classes.filter(function (c) { return normKey(c.className) !== k; });
+        store.classes.push({ className: className, students: items, updatedAt: now });
+        for (const it of items) {
+          const key = studentKey(className, it.name);
+          const hit = key ? students.students.find(function (s) { return s.key === key; }) : null;
+          if (hit) {
+            if (!hit.seatNo && it.seatNo) hit.seatNo = it.seatNo;
+            hit.updatedAt = now;
+            merged++;
+          } else {
+            students.students.push({
+              id: uid('s_'), key: key, name: it.name, className: className, seatNo: it.seatNo,
+              manual: true, createdAt: now, updatedAt: now
+            });
+            added++;
+          }
+        }
+        classes.push(className + '（' + items.length + ' 人）');
+      }
+      if (!classes.length) return sendJson(res, 200, { ok: false, error: '没有可导入的学生' });
+      await writeJson(ROSTERS_FILE, store);
+      await writeJson(STUDENTS_FILE, students);
+      return sendJson(res, 200, { ok: true, classes: classes, added: added, merged: merged });
+    });
   }
 
   /* ---- 学生档案总览 ---- */
@@ -2126,17 +3813,40 @@ async function handleApi(req, res, pathname, query) {
     const cls = {};
     students.forEach(function (s) {
       const k = s.className;
-      if (!cls[k]) cls[k] = { className: k, students: 0, essays: 0, scores: [], unnamed: 0 };
+      if (!cls[k]) cls[k] = { className: k, students: 0, essays: 0, scores: [], unnamed: 0, unnamedEssays: [] };
       cls[k].students++;
       cls[k].essays += s.records.length;
       s.records.forEach(function (r) { if (r.score !== null) cls[k].scores.push(r.score); });
     });
     db.batches.forEach(function (b) {
       const k = displayOf(b.className);
-      if (!cls[k]) cls[k] = { className: k, students: 0, essays: 0, scores: [], unnamed: 0 };
+      if (!cls[k]) cls[k] = { className: k, students: 0, essays: 0, scores: [], unnamed: 0, unnamedEssays: [] };
       b.essays.forEach(function (e) {
-        if (!(e.identity || {}).name) cls[k].unnamed++;
+        if (!(e.identity || {}).name) {
+          cls[k].unnamed++;
+          // 未归名作文明细：教师能在学生档案里看到这些「游离」作文，并据此补姓名归入档案
+          const ur = hasResult(e) ? eff(e) : null;
+          const uidt = e.identity || {};
+          const uidf = e.identifier || {};
+          cls[k].unnamedEssays.push({
+            essayId: e.id, batchId: b.id, batchTitle: b.title, no: e.no,
+            className: uidt.className || '', seatNo: uidt.seatNo || '',
+            title: uidf.title || '', firstSentence: uidf.firstSentence || '',
+            file: e.file || '',
+            score: ur && ur.score !== undefined ? ur.score : null,
+            tier: (ur && ur.tier) || '',
+            reviewed: !!e.reviewed, status: e.status || ''
+          });
+        }
       });
+    });
+    // 花名册里已建、还没有学生的班级（比如刚「添加班级」的空班）也进班级概览
+    const rostersForView = await loadRosters();
+    rostersForView.classes.forEach(function (c) {
+      const nm = String(c.className || '').trim();
+      if (!nm) return;
+      const disp = displayOf(nm);
+      if (!cls[disp]) cls[disp] = { className: disp, students: 0, essays: 0, scores: [], unnamed: 0, unnamedEssays: [] };
     });
     const classes = Object.keys(cls).map(function (k) {
       const c = cls[k];
@@ -2145,8 +3855,14 @@ async function handleApi(req, res, pathname, query) {
         students: c.students,
         essays: c.essays,
         unnamed: c.unnamed,
+        unnamedEssays: c.unnamedEssays || [],
         avg: c.scores.length ? Math.round((c.scores.reduce(function (a, x) { return a + x; }, 0) / c.scores.length) * 10) / 10 : null
       };
+    }).filter(function (c) {
+      // 「（未填班级）」是未归名作文的汇总桶，只在有未归名作文时才有意义；
+      // 完全空的（批次默认班级为空、又没有未归名作文）不显示，避免班级概览里冒出无用空项
+      if (c.className === '（未填班级）' && c.students === 0 && c.essays === 0 && c.unnamed === 0) return false;
+      return true;
     });
 
     students.sort(function (a, b) {
@@ -2188,11 +3904,12 @@ async function handleApi(req, res, pathname, query) {
           problems: (r && r.problems) || [],
           deductions: (r && r.deductions) || [],
           suggestions: (r && r.suggestions) || [],
+          teacherNote: (r && r.teacherNote) || '',
           pointsDetail: (r && r.pointsDetail) || [],
           errors: (e.ai && e.ai.errors) || [],
           plagiarism: (e.ai && e.ai.plagiarism) || null,
           transcription: (r && r.transcription) || '',
-          modelEssay: (e.modelEssayRes && e.modelEssayRes.text) || (r && r.modelEssay) || '',
+          modelEssay: effectiveModelEssay(e),
           dimensions: (r && r.dimensions) || {}
         });
       });
@@ -2225,39 +3942,53 @@ async function handleApi(req, res, pathname, query) {
 
   /* ---- 修改学生档案（姓名/班级/学号），并同步到所有关联作文 ---- */
   if (pathname === '/api/student/update') {
-    const store = await loadStudents();
-    const s = store.students.find(function (x) { return x.id === body.id; });
-    if (!s) return sendJson(res, 404, { ok: false, error: '学生档案不存在' });
+    return await withData(async function () {
+      const store = await loadStudents();
+      const s = store.students.find(function (x) { return x.id === body.id; });
+      if (!s) return sendJson(res, 404, { ok: false, error: '学生档案不存在' });
 
-    const src = body.student || {};
-    const name = String(src.name === undefined ? s.name : src.name).trim();
-    const className = String(src.className === undefined ? s.className : src.className).trim();
-    const seatNo = String(src.seatNo === undefined ? s.seatNo : src.seatNo).trim();
-    if (!name) return sendJson(res, 200, { ok: false, error: '姓名不能为空（没有姓名就无法归档）' });
+      const src = body.student || {};
+      const name = String(src.name === undefined ? s.name : src.name).trim();
+      const className = String(src.className === undefined ? s.className : src.className).trim();
+      const seatNo = String(src.seatNo === undefined ? s.seatNo : src.seatNo).trim();
+      if (!name) return sendJson(res, 200, { ok: false, error: '姓名不能为空（没有姓名就无法归档）' });
 
-    s.name = name;
-    s.className = className;
-    s.seatNo = seatNo;
+      s.name = name;
+      s.className = className;
+      s.seatNo = seatNo;
 
-    // 同步写回所有关联作文，然后整体重建索引（处理改名/改班导致的归并）
-    const db = await loadDb();
-    let touched = 0;
-    db.batches.forEach(function (b) {
-      b.essays.forEach(function (e) {
-        if (e.studentId !== s.id) return;
-        e.identity = Object.assign({}, e.identity, {
-          name: name, className: className, seatNo: seatNo,
-          // 教师改过档案就把这篇锁定为「教师填写」，之后重新批改不会再把信息改回去
-          source: 'manual',
-          updatedAt: new Date().toISOString()
+      // 同步写回所有关联作文，然后整体重建索引（处理改名/改班导致的归并）
+      const db = await loadDb();
+      let touched = 0;
+      db.batches.forEach(function (b) {
+        b.essays.forEach(function (e) {
+          if (e.studentId !== s.id) return;
+          e.identity = Object.assign({}, e.identity, {
+            name: name, className: className, seatNo: seatNo,
+            // 教师改过档案就把这篇锁定为「教师填写」，之后重新批改不会再把信息改回去
+            source: 'manual',
+            updatedAt: new Date().toISOString()
+          });
+          touched++;
         });
-        touched++;
+      });
+      await writeJson(DB_FILE, db);
+      await writeJson(STUDENTS_FILE, store);
+      const rebuilt = await rebuildStudents();
+      // 改名 / 改班后若与另一位学生重名同班，rebuildStudents 会把两人合并，
+      // 保留作文更多的那条，被编辑的这条 id 可能就此消失。把合并后存活的学生 id
+      // 一并返回，前端用它重开详情，避免拿着已消失的旧 id 去读报「学生档案不存在」。
+      const finalStore = await loadStudents();
+      const surviving = finalStore.students.find(function (x) {
+        return x.key === studentKey(className, name);
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        updated: touched,
+        rebuilt: rebuilt,
+        id: (surviving && surviving.id) || s.id
       });
     });
-    await writeJson(DB_FILE, db);
-    await writeJson(STUDENTS_FILE, store);
-    const rebuilt = await rebuildStudents();
-    return sendJson(res, 200, { ok: true, updated: touched, rebuilt: rebuilt });
   }
 
   /* ---- 导出跨批次成绩矩阵（学生 × 各次作文） ---- */
@@ -2369,7 +4100,15 @@ async function handleApi(req, res, pathname, query) {
     if (!list.length) return sendJson(res, 200, { ok: false, error: '没有可导出的作文（可能都还没有批改结果）' });
 
     const essayMap = {};
-    list.forEach((e) => { essayMap[e.id] = e.modelEssayRes || null; });
+    list.forEach(function (e) {
+      // 范文统一走 effectiveModelEssay 的口径：教师复核改过的 > 单独生成的 > 批改附带的
+      const text = effectiveModelEssay(e);
+      essayMap[e.id] = text ? {
+        text: text,
+        notes: (e.modelEssayRes && e.modelEssayRes.notes) || [],
+        keyPhrases: (e.modelEssayRes && e.modelEssayRes.keyPhrases) || []
+      } : null;
+    });
 
     const buf = buildReportDocx(b, list, essayMap);
     const base = (b.title || '作文批改') + '_' + (b.className || '未填班级') + '_学生报告';
@@ -2384,13 +4123,17 @@ async function handleApi(req, res, pathname, query) {
 
   /* ---- 重置单篇（重新批改） ---- */
   if (pathname === '/api/essay/reset') {
-    const db = await loadDb();
-    const b = findBatch(db, body.batchId);
-    if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
-    const e = b.essays.find((x) => x.id === body.essayId);
-    if (e) { e.status = 'pending'; e.aiError = ''; e.aiRaw = ''; }
-    await writeJson(DB_FILE, db);
-    return sendJson(res, 200, { ok: true });
+    return await withData(async function () {
+      const db = await loadDb();
+      const b = findBatch(db, body.batchId);
+      if (!b) return sendJson(res, 404, { ok: false, error: '批次不存在' });
+      const e = b.essays.find((x) => x.id === body.essayId);
+      // 旧结果一并清掉：不然重置后登分表还显示旧分、状态却是「未批改」，自相矛盾。
+      // reset 只用于重批失败 / 空结果的篇目，清掉的本来就不是有效成绩。
+      if (e) { e.status = 'pending'; e.ai = null; e.aiError = ''; e.aiRaw = ''; }
+      await writeJson(DB_FILE, db);
+      return sendJson(res, 200, { ok: true });
+    });
   }
 
   /* ---- 导出 CSV ---- */
@@ -2450,6 +4193,15 @@ function openBrowser(url) {
 }
 
 const server = http.createServer(async (req, res) => {
+  // 只认指向本机服务的 Host 头，挡掉 DNS rebinding：外部网页把自己的域名解析到
+  // 127.0.0.1 后冒充同源来读本地学生数据。正常访问（127.0.0.1 / localhost + 端口）不受影响。
+  const host = String(req.headers.host || '').toLowerCase();
+  const isLocalBind = HOST === '127.0.0.1' || HOST === 'localhost';
+  if (isLocalBind && host !== HOST + ':' + PORT && host !== 'localhost:' + PORT) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('forbidden');
+    return;
+  }
   const u = new URL(req.url, 'http://' + HOST + ':' + PORT);
   try {
     if (u.pathname.startsWith('/api/')) {
@@ -2478,7 +4230,7 @@ function start() {
   });
   server.listen(PORT, HOST, async () => {
     console.log('\n  ┌───────────────────────────────────────────────┐');
-    console.log('  │   苏州中考英语作文批改平台 · 本地服务已启动     │');
+    console.log('  │     点墨 · 作文批改台 · 本地服务已启动       │');
     console.log('  └───────────────────────────────────────────────┘');
     console.log('\n   访问地址： http://' + HOST + ':' + PORT);
     console.log('   数据目录： ' + DATA_DIR);
@@ -2512,7 +4264,8 @@ init().then(start).catch((e) => {
     console.error('    处理：');
     console.error('      1. 先把损坏的文件改名留档（例如 db.json → db.broken.json）');
     console.error('      2. 到 data/backup/ 里挑一份对应的快照（损坏的是 db.json 就找 db-*.json，');
-    console.error('         是 students.json 就找 students-*.json；文件名排序最靠后的那份最新），复制成同名文件');
+    console.error('         是 students.json 就找 students-*.json，是 rosters.json 就找 rosters-*.json；');
+    console.error('         文件名排序最靠后的那份最新），复制成同名文件');
     console.error('      3. 重新启动。若这是第一次使用、本来就没有数据，直接删掉损坏文件即可。');
     console.error('');
   } else if (e instanceof SyntaxError) {
