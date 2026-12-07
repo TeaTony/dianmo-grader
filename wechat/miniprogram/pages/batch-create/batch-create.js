@@ -1,4 +1,5 @@
 const api = require('../../utils/api');
+const { chooseImages } = require('../../utils/media');
 
 Page({
   data: {
@@ -50,13 +51,8 @@ Page({
   async chooseQuestionPhoto() {
     if (!api.ensureLoaded()) return;
     try {
-      const selected = await wx.chooseMedia({
-        count: 1,
-        mediaType: ['image'],
-        sourceType: ['album', 'camera'],
-        sizeType: ['compressed']
-      });
-      const file = selected.tempFiles && selected.tempFiles[0];
+      const selected = await chooseImages(1);
+      const file = selected[0];
       if (!file) return;
       this.setData({ parsing: true });
       let filePath = file.tempFilePath;

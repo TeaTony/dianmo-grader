@@ -1,5 +1,6 @@
 const api = require('../../utils/api');
 const { cropEssayImage } = require('../../utils/image');
+const { chooseImages } = require('../../utils/media');
 
 Page({
   data: {
@@ -80,13 +81,7 @@ Page({
   async chooseEssays() {
     if (!api.ensureLoaded() || this.data.uploading) return;
     try {
-      const selected = await wx.chooseMedia({
-        count: 9,
-        mediaType: ['image'],
-        sourceType: ['album', 'camera'],
-        sizeType: ['compressed']
-      });
-      const files = selected.tempFiles || [];
+      const files = await chooseImages(9);
       if (!files.length) return;
       this.setData({ uploading: true });
       for (let index = 0; index < files.length; index += 1) {
