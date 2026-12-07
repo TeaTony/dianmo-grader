@@ -11,6 +11,11 @@ function findBatch(workspace, batchId) {
   return workspace.batches.find((batch) => batch.id === batchId);
 }
 
+function cloudPathFromFileId(fileId) {
+  const match = /^cloud:\/\/[^/]+\/(.+)$/.exec(String(fileId || ''));
+  return match ? match[1] : '';
+}
+
 function publicBatch(batch) {
   return JSON.parse(JSON.stringify(batch));
 }
@@ -89,21 +94,25 @@ async function registerEssay(store, ownerKey, body) {
   return store.mutate(ownerKey, (workspace) => {
     const batch = findBatch(workspace, body.batchId);
     if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
-    if (!body.fileId || !body.cloudPath) {
+    const fileId = cleanText(body.fileId, 1000);
+    // 旧版小程序只回传 fileId。云文件 ID 本身包含 cloudPath，可由服务端提取，
+    // 这样服务端单独发布即可兼容已经审核上线的旧客户端。
+    const cloudPath = cleanText(body.cloudPath, 1000) || cloudPathFromFileId(fileId);
+    if (!fileId || !cloudPath) {
       throw Object.assign(new Error('缺少作文图片信息'), { status: 400 });
     }
-    if (!String(body.fileId).endsWith(`/${body.cloudPath}`)) {
+    if (!fileId.endsWith(`/${cloudPath}`)) {
       throw Object.assign(new Error('作文图片路径与上传凭证不一致'), { status: 400 });
     }
-    if (batch.essays.some((essay) => essay.fileId === body.fileId)) {
-      return { essay: batch.essays.find((essay) => essay.fileId === body.fileId), duplicate: true };
+    if (batch.essays.some((essay) => essay.fileId === fileId)) {
+      return { essay: batch.essays.find((essay) => essay.fileId === fileId), duplicate: true };
     }
     const nextNo = batch.essays.reduce((max, essay) => Math.max(max, Number(essay.no) || 0), 0) + 1;
     const essay = {
       id: uid('e_'),
       no: nextNo,
-      fileId: cleanText(body.fileId, 1000),
-      cloudPath: cleanText(body.cloudPath, 1000),
+      fileId,
+      cloudPath,
       imageUrl: cleanText(body.imageUrl, 4000),
       fileName: cleanText(body.fileName, 200),
       crop: body.crop && typeof body.crop === 'object' ? body.crop : null,
