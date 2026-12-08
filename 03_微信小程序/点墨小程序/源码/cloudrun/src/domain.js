@@ -1,8 +1,8 @@
 'use strict';
 
 const { uid, cleanText, stringArray, safeFileBase } = require('./util');
-const { gradeEssay } = require('./ai');
-const { effectiveResult, dimensionTotal } = require('./result');
+const { gradeEssay, locateAnnotations } = require('./ai');
+const { effectiveResult, dimensionTotal, deriveIdentifier, countEnglishWords } = require('./result');
 const { buildReportDocx } = require('./docx');
 
 const activeJobs = new Map();
@@ -16,8 +16,46 @@ function cloudPathFromFileId(fileId) {
   return match ? match[1] : '';
 }
 
+/* 错误清单的指纹：纠错内容改了，旧批注的位置就指向别的句子，靠它作废旧标记。
+   算法与点墨 1.0 批注打印分支的 annotateSig() 一致。 */
+function annotateSigOf(errors) {
+  const parts = (Array.isArray(errors) ? errors : []).map((error) => {
+    const text = String((error && error.text) || '');
+    const fix = String((error && error.fix) || '');
+    return text + '>' + fix;
+  });
+  const source = parts.join('|');
+  let hash = 2166136261;
+  for (let i = 0; i < source.length; i += 1) {
+    hash ^= source.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36) + '-' + source.length;
+}
+
+function errorsOf(essay) {
+  const result = effectiveResult(essay);
+  return result && Array.isArray(result.errors) ? result.errors : [];
+}
+
+/* 给作文对象补上批注的派生状态：annotateStale 表示批注与当前纠错清单不再对应。 */
+function annotateMeta(essay) {
+  const errors = errorsOf(essay);
+  const annotate = essay.annotate && Array.isArray(essay.annotate.items) ? essay.annotate : null;
+  return {
+    annotate,
+    annotateStale: !!(annotate && errors.length && annotate.sig !== annotateSigOf(errors))
+  };
+}
+
 function publicBatch(batch) {
-  return JSON.parse(JSON.stringify(batch));
+  const clone = JSON.parse(JSON.stringify(batch));
+  if (clone && Array.isArray(clone.essays)) {
+    clone.essays.forEach((essay) => Object.assign(essay, annotateMeta(essay)));
+  } else if (clone && (clone.fileId !== undefined || clone.ai !== undefined)) {
+    Object.assign(clone, annotateMeta(clone));
+  }
+  return clone;
 }
 
 function batchSummary(batch) {
@@ -126,6 +164,8 @@ async function registerEssay(store, ownerKey, body) {
       aiError: '',
       review: null,
       reviewed: false,
+      annotate: null,
+      annotateError: '',
       identifier: { title: '', firstSentence: '' },
       createdAt: new Date().toISOString()
     };
@@ -224,6 +264,7 @@ async function runGradeJob(store, ownerKey, batchId) {
               Number(currentBatch.gradeJob.completed || 0) + 1
             );
           });
+          scheduleAutoAnnotate(store, ownerKey, batchId, essay.id);
         } catch (error) {
           await store.mutate(ownerKey, (workspace) => {
             const currentBatch = findBatch(workspace, batchId);
@@ -266,6 +307,146 @@ async function getGradeStatus(store, ownerKey, batchId) {
   return publicBatch(batch);
 }
 
+/* 批改完成后的自动定位串行排队，避免一个批次里多张图并发请求 AI。 */
+let annotateChain = Promise.resolve();
+
+function scheduleAutoAnnotate(store, ownerKey, batchId, essayId) {
+  annotateChain = annotateChain
+    .then(() => autoAnnotate(store, ownerKey, batchId, essayId))
+    .catch(() => {});
+}
+
+async function autoAnnotate(store, ownerKey, batchId, essayId) {
+  let imageUrl = '';
+  try {
+    const workspace = await store.read(ownerKey);
+    const batch = findBatch(workspace, batchId);
+    const essay = batch && batch.essays.find((item) => item.id === essayId);
+    if (!essay || !essay.imageUrl) return;
+    const errors = errorsOf(essay);
+    if (!errors.length) return;
+    imageUrl = essay.imageUrl;
+  } catch (error) {
+    return;
+  }
+  try {
+    await locateEssayAnnotations(store, ownerKey, { batchId, essayId, imageUrl });
+  } catch (error) {
+    await store.mutate(ownerKey, (workspace) => {
+      const batch = findBatch(workspace, batchId);
+      const essay = batch && batch.essays.find((item) => item.id === essayId);
+      if (essay) essay.annotateError = cleanText(error.message || error, 300);
+    }).catch(() => {});
+  }
+}
+
+function numIn(value, lo, hi) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.max(lo, Math.min(hi, parsed));
+}
+
+function round4(value) {
+  return Math.round(value * 10000) / 10000;
+}
+
+/* 教师拖动结果的收敛：i 必须落在纠错清单范围内，坐标裁剪到 0—1，
+   输出数组永远与纠错清单等长（缺失的一律补 found:false），保证与 1.0 的存储口径一致。 */
+function sanitizeAnnotateItems(raw, errorCount) {
+  const list = Array.isArray(raw) ? raw.slice(0, 200) : [];
+  const byIndex = new Map();
+  list.forEach((item) => {
+    if (!item || typeof item !== 'object') return;
+    const index = Number(item.i);
+    if (!Number.isInteger(index) || index < 0 || index >= errorCount || byIndex.has(index)) return;
+    const found = item.found !== false;
+    const x = numIn(item.x, 0, 1) || 0;
+    const y = numIn(item.y, 0, 1) || 0;
+    const w = found ? Math.min(numIn(item.w, 0.005, 1) || 0.15, 1 - x) : 0;
+    const h = found ? Math.min(numIn(item.h, 0.004, 1) || 0.03, 1 - y) : 0;
+    byIndex.set(index, {
+      i: index,
+      found,
+      x: round4(x),
+      y: round4(y),
+      w: round4(Math.max(0.005, w)),
+      h: round4(Math.max(0.004, h))
+    });
+  });
+  const items = [];
+  for (let i = 0; i < errorCount; i += 1) {
+    items.push(byIndex.get(i) || { i, found: false, x: 0, y: 0, w: 0, h: 0 });
+  }
+  return items;
+}
+
+async function locateEssayAnnotations(store, ownerKey, body) {
+  // AI 调用放在写锁外：定位一张图可能要十几秒，不能占着全局写锁。
+  // 流程是「读快照 → 锁外调 AI → 落库前重新校验」。
+  const workspace = await store.read(ownerKey);
+  const batch = findBatch(workspace, body.batchId);
+  if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
+  const essay = batch.essays.find((item) => item.id === body.essayId);
+  if (!essay) throw Object.assign(new Error('作文记录不存在'), { status: 404 });
+  const errors = errorsOf(essay);
+  if (!errors.length) {
+    throw Object.assign(new Error('这篇还没有逐句纠错，先完成批改再定位'), { status: 400 });
+  }
+  const imageUrl = cleanText(body.imageUrl, 4000);
+  if (!imageUrl) {
+    throw Object.assign(new Error('缺少作文图片地址，请重新进入详情页后重试'), { status: 400 });
+  }
+  const located = await locateAnnotations(errors, imageUrl);
+  return store.mutate(ownerKey, (fresh) => {
+    const currentBatch = findBatch(fresh, body.batchId);
+    const currentEssay = currentBatch && currentBatch.essays.find((item) => item.id === body.essayId);
+    if (!currentBatch || !currentEssay) {
+      throw Object.assign(new Error('这篇作文或所在批次已被删除，定位结果未保存'), { status: 404 });
+    }
+    const currentErrors = errorsOf(currentEssay);
+    if (!currentErrors.length) {
+      throw Object.assign(new Error('这篇还没有逐句纠错，先完成批改再定位'), { status: 400 });
+    }
+    if (currentErrors.length !== errors.length) {
+      throw Object.assign(
+        new Error('纠错清单在定位期间发生了变化，请重新定位'),
+        { status: 409 }
+      );
+    }
+    currentEssay.annotate = {
+      version: 1,
+      items: located.items,
+      sig: annotateSigOf(currentErrors),
+      updatedAt: new Date().toISOString()
+    };
+    currentEssay.annotateError = '';
+    return {
+      essay: publicBatch(currentEssay),
+      located: located.locatedCount,
+      missed: located.missedCount
+    };
+  });
+}
+
+async function saveEssayAnnotations(store, ownerKey, body) {
+  return store.mutate(ownerKey, (workspace) => {
+    const batch = findBatch(workspace, body.batchId);
+    if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
+    const essay = batch.essays.find((item) => item.id === body.essayId);
+    if (!essay) throw Object.assign(new Error('作文记录不存在'), { status: 404 });
+    const errors = errorsOf(essay);
+    const items = sanitizeAnnotateItems(body.items, errors.length);
+    essay.annotate = {
+      version: 1,
+      items,
+      sig: annotateSigOf(errors),
+      updatedAt: new Date().toISOString()
+    };
+    essay.annotateError = '';
+    return { essay: publicBatch(essay) };
+  });
+}
+
 async function saveReview(store, ownerKey, body) {
   return store.mutate(ownerKey, (workspace) => {
     const batch = findBatch(workspace, body.batchId);
@@ -298,6 +479,8 @@ async function saveReview(store, ownerKey, body) {
         handwriting: Number(dimensions.handwriting) || 0
       },
       transcription,
+      // 词数不信任识别时的旧值，永远按最终保存的原文重算
+      wordCount: countEnglishWords(transcription),
       deductions: stringArray(deductions, 20, 500),
       problems: stringArray(review.problems, 20, 500),
       suggestions: stringArray(review.suggestions, 20, 500),
@@ -322,6 +505,8 @@ async function saveReview(store, ownerKey, body) {
     });
     essay.review = normalized;
     essay.reviewed = true;
+    // 批次列表展示的标题和首句同样以修订后的原文为准
+    essay.identifier = deriveIdentifier(transcription);
     return { essay: publicBatch(essay) };
   });
 }
@@ -398,6 +583,8 @@ module.exports = {
   startGrade,
   getGradeStatus,
   saveReview,
+  locateEssayAnnotations,
+  saveEssayAnnotations,
   deleteEssay,
   exportCsv,
   exportDocx

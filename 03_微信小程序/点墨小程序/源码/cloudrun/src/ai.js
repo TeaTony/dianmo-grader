@@ -17,6 +17,22 @@ const COMMENT_EDIT_PROMPT = `你是拥有 15 年苏州高新区初三英语教�
 只输出一个 JSON 对象，不要解释，不要 markdown 代码块：
 { "comment": "扩写后的完整评语" }`;
 
+/* 错误定位用的提示词：只负责「这段话在图片的哪个位置」，与评分完全分开，
+   不动 rubric.js 里的评分口径，避免为了拿坐标让分数漂移。
+   坐标口径与点墨 1.0 批注打印分支保持一致（归一化 0—1，左上角原点）。 */
+const LOCATE_PROMPT = `你是作文批改的标注助手。用户会给你一张学生手写作文的图片，以及一份错误清单。
+请为清单里的每一条找出它在图片上的位置，用归一化坐标返回。
+
+坐标规则：
+- 原点在图片左上角，x 向右、y 向下，取值 0 到 1。
+- x、y 是矩形左上角，w、h 是矩形宽高。
+- 矩形只覆盖错误片段本身（连同紧邻的标点），不要框整行、整段或整页。
+- 只框学生手写的那一处；同一片段在全文出现多次时，定位到语法、拼写真正出错的那一处。
+- 字迹看不清、或图片里找不到这段文字时，把 found 设为 false，不要猜。
+
+输出 JSON：{"items":[{"i":0,"x":0.12,"y":0.34,"w":0.18,"h":0.03,"found":true}]}
+i 必须与清单编号一致。只输出 JSON，不要解释。`;
+
 function config() {
   return {
     mock: process.env.DIANMO_AI_MOCK === '1',
@@ -286,6 +302,76 @@ async function editComment(batch, essay, result, draft) {
   return cleanText(parsed.comment, 1000);
 }
 
+function numIn(value, lo, hi) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.max(lo, Math.min(hi, parsed));
+}
+
+function round4(value) {
+  return Math.round(value * 10000) / 10000;
+}
+
+function mockLocatedItems(errors) {
+  return errors.map((_, index) => ({
+    i: index,
+    found: true,
+    x: round4(0.08 + (index % 3) * 0.3),
+    y: round4(0.12 + Math.floor(index / 3) * 0.2),
+    w: 0.22,
+    h: 0.035
+  }));
+}
+
+function buildLocateUserText(errors) {
+  const listText = errors.map((error, index) => {
+    const fix = String(error.fix || '').trim() || '（删除）';
+    return `${index + 1}. 原文：${error.text || ''} ｜ 应改为：${fix} ｜ 类型：${error.type || ''}`;
+  }).join('\n');
+  return `错误清单（共 ${errors.length} 条，编号从 1 开始）：\n${listText}\n\n` +
+    '请逐条定位。返回的 i 用从 0 开始的编号（上面第 1 条对应 i=0）。';
+}
+
+/* 把 AI 返回的散列条目收敛成与错误清单一一对应的数组：found 或坐标非法的一律记为未找到。 */
+function normalizeLocatedItems(rawItems, errors) {
+  const byIndex = new Map();
+  (Array.isArray(rawItems) ? rawItems : []).forEach((item) => {
+    const index = Number(item && item.i);
+    if (!Number.isInteger(index) || index < 0 || index >= errors.length || byIndex.has(index)) return;
+    if (!item || item.found === false) return;
+    const x = numIn(item.x, 0, 1);
+    const y = numIn(item.y, 0, 1);
+    if (x === null || y === null) return;
+    byIndex.set(index, {
+      found: true,
+      x: round4(x),
+      y: round4(y),
+      w: round4(numIn(item.w, 0.01, 1) || 0.15),
+      h: round4(numIn(item.h, 0.005, 0.5) || 0.03)
+    });
+  });
+  const items = errors.map((_, index) => byIndex.get(index) || { found: false });
+  const locatedCount = items.filter((item) => item.found).length;
+  return { items, locatedCount, missedCount: items.length - locatedCount };
+}
+
+async function locateAnnotations(errors, imageUrl) {
+  const list = Array.isArray(errors) ? errors.filter((error) => error && error.text) : [];
+  if (!list.length) throw new Error('这篇还没有逐句纠错，先完成批改再定位');
+  if (config().mock) {
+    return normalizeLocatedItems(mockLocatedItems(list), list);
+  }
+  if (!imageUrl) throw new Error('缺少作文图片地址，请重新进入详情页后重试');
+  const image = await fetchImage(imageUrl);
+  const parsed = await askJson(
+    LOCATE_PROMPT,
+    buildLocateUserText(list),
+    image,
+    (value) => !!(value && Array.isArray(value.items))
+  );
+  return normalizeLocatedItems(parsed.items, list);
+}
+
 function normalizeChoiceText(value) {
   return String(value || '').replace(/\s+/g, '').toLowerCase();
 }
@@ -331,6 +417,7 @@ module.exports = {
   gradeEssay,
   parseQuestion,
   editComment,
+  locateAnnotations,
   normalizeQuestion,
   fetchImage
 };

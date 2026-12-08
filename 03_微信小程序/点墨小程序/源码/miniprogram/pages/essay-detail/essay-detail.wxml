@@ -53,10 +53,109 @@
 
     <view class="card">
       <view class="row-between">
+        <view class="section-title">作文图片批注</view>
+        <view class="anno-toolbar">
+          <button
+            wx:if="{{!adjusting}}"
+            class="anno-btn"
+            disabled="{{!imgReady || !form.errors.length}}"
+            bindtap="startAdjust"
+          >调整</button>
+          <button
+            wx:if="{{!adjusting}}"
+            class="anno-btn anno-btn-main"
+            loading="{{relocating}}"
+            disabled="{{relocating || !imgReady || !form.errors.length}}"
+            bindtap="relocateAnno"
+          >{{annoMissing || annoStale ? 'AI 定位' : '重新定位'}}</button>
+          <button
+            wx:if="{{adjusting}}"
+            class="anno-btn anno-btn-main"
+            loading="{{savingAnno}}"
+            disabled="{{savingAnno}}"
+            bindtap="finishAdjust"
+          >完成</button>
+          <button
+            wx:if="{{adjusting}}"
+            class="anno-btn"
+            bindtap="cancelAdjust"
+          >取消</button>
+        </view>
+      </view>
+
+      <view wx:if="{{form.errors.length}}" class="anno-banner-area">
+        <view wx:if="{{annotateError}}" class="anno-banner anno-banner-error">{{annotateError}}。可点「AI 定位」重试，或手动补框。</view>
+        <view wx:elif="{{annoStale}}" class="anno-banner">逐句纠错已修改，图中批注位置可能与新纠错对不上，建议重新定位或手动调整。</view>
+        <view wx:if="{{adjusting}}" class="anno-banner anno-banner-adjust">拖动红框改位置，拖右下圆点改大小；点 ✕ 删掉不要的框。</view>
+        <view wx:elif="{{!annoMissing}}" class="anno-hint">红框是每条纠错在原文图片上的位置，点红框看改法；点「调整」可自己挪框。</view>
+        <view wx:elif="{{!annoStale && !annotateError}}" class="anno-hint">还没有定位。点「AI 定位」让 AI 找位置，也可以点下面的「补框」手动标。</view>
+      </view>
+
+      <view wx:if="{{!imageUrl}}" class="muted detail-empty">
+        {{form.errors.length ? '作文图片暂时无法加载，稍后重新进入本页重试。' : '本篇没有逐句纠错，无需图上标注。'}}
+      </view>
+      <view wx:elif="{{!form.errors.length}}" class="muted detail-empty">本篇没有逐句纠错，无需图上标注。</view>
+      <view wx:else class="anno-stage">
+        <image class="anno-img" src="{{imageUrl}}" mode="widthFix" bindload="onAnnoImageLoad" />
+        <block wx:if="{{imgReady}}">
+          <block wx:if="{{adjusting}}">
+            <view
+              wx:for="{{annoItems}}"
+              wx:key="i"
+              wx:if="{{item.found}}"
+              class="anno-box adjusting"
+              style="{{item.style}}"
+              data-index="{{index}}"
+              catchtouchstart="onBoxTouchStart"
+              catchtouchmove="onBoxTouchMove"
+              catchtouchend="onBoxTouchEnd"
+            >
+              <view class="anno-badge">{{item.i + 1}}</view>
+              <view class="anno-delete" data-index="{{index}}" catchtap="onBoxDelete">✕</view>
+              <view
+                class="anno-handle"
+                data-index="{{index}}"
+                data-role="resize"
+                catchtouchstart="onBoxTouchStart"
+                catchtouchmove="onBoxTouchMove"
+                catchtouchend="onBoxTouchEnd"
+              ></view>
+            </view>
+          </block>
+          <block wx:else>
+            <view
+              wx:for="{{annoItems}}"
+              wx:key="i"
+              wx:if="{{item.found}}"
+              class="anno-box"
+              style="{{item.style}}"
+              data-index="{{index}}"
+              bindtap="onBoxTap"
+            >
+              <view class="anno-badge">{{item.i + 1}}</view>
+            </view>
+          </block>
+        </block>
+      </view>
+
+      <view wx:if="{{form.errors.length && imgReady}}" class="anno-chips">
+        <view
+          wx:for="{{annoItems}}"
+          wx:key="i"
+          wx:if="{{!item.found}}"
+          class="anno-chip"
+          data-index="{{index}}"
+          bindtap="onMissingTap"
+        >补框：纠错 {{item.i + 1}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row-between">
         <view class="section-title">学生作文原文</view>
         <view class="trace-legend"><text class="trace-dot"></text>红底为批改痕迹</view>
       </view>
-      <view class="muted small editor-help">点击文中任意位置即可修改。具体错因和改法见下方“逐句纠错”。</view>
+      <view class="muted small editor-help">识别错了可直接改，点文中任意位置修改。保存后，词数、评语和批次列表都以你改过的文本为准；具体错因和改法见下方“逐句纠错”。</view>
       <editor
         id="essayEditor"
         class="essay-editor"

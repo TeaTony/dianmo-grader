@@ -2,6 +2,9 @@ const api = require('../../utils/api');
 const { buildAnnotatedEssayHtml } = require('../../utils/essay-annotations');
 
 const TIERS = ['一档（优秀）', '二档（良好）', '三档（合格）', '四档（较差）', '五档（极差）'];
+// 红框的可触摸下限（px）：AI 返回的框太小时放大到这个尺寸，否则拖不到
+const MIN_BOX_W = 24;
+const MIN_BOX_H = 16;
 
 Page({
   data: {
@@ -18,6 +21,17 @@ Page({
     tierIndex: 1,
     saving: false,
     aiEditing: false,
+    imageUrl: '',
+    imgReady: false,
+    stageW: 0,
+    stageH: 0,
+    adjusting: false,
+    relocating: false,
+    savingAnno: false,
+    annoMissing: true,
+    annoStale: false,
+    annotateError: '',
+    annoItems: [],
     form: {
       score: '',
       content: '',
@@ -78,6 +92,8 @@ Page({
         annotatedHtml: buildAnnotatedEssayHtml(transcription, errors),
         reviewed,
         tierIndex,
+        imgReady: false,
+        imageUrl: '',
         form: {
           score: result && result.score !== undefined ? String(result.score) : '',
           content: dimensions.content !== undefined ? String(dimensions.content) : '',
@@ -95,6 +111,9 @@ Page({
         }
       }, () => this.syncEssayEditor());
       wx.setNavigationBarTitle({ title: `${essay.no} 号作文` });
+      this.annoSource = essay;
+      this.applyAnnotateFromEssay(essay);
+      this.ensureAnnoImage(essay);
     } catch (error) {
       this.setData({ loading: false, error: error.message || String(error) });
     }
@@ -157,6 +176,280 @@ Page({
     });
   },
 
+  /* ---------- 作文图片批注：数据 ---------- */
+
+  // 批注数据统一从作文记录重建；老师调整中点取消也走这里回滚
+  applyAnnotateFromEssay(essay) {
+    const result = essay && (essay.review && essay.review.confirmed ? essay.review : essay.ai);
+    const errors = (result && Array.isArray(result.errors)) ? result.errors : [];
+    const annotate = essay && essay.annotate && Array.isArray(essay.annotate.items)
+      ? essay.annotate
+      : null;
+    const rawItems = annotate ? annotate.items : [];
+    const annoItems = errors.map((_, index) => {
+      const item = rawItems.find((entry) => Number(entry && entry.i) === index) || null;
+      const found = !!(item && item.found);
+      return {
+        i: index,
+        found,
+        x: found ? Number(item.x) || 0 : 0,
+        y: found ? Number(item.y) || 0 : 0,
+        w: found ? Number(item.w) || 0 : 0,
+        h: found ? Number(item.h) || 0 : 0,
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0,
+        style: ''
+      };
+    });
+    this.setData({
+      annoItems,
+      annoMissing: !annotate,
+      annoStale: !!(essay && essay.annotateStale),
+      annotateError: (essay && essay.annotateError) || ''
+    }, () => this.layoutBoxes());
+  },
+
+  ensureAnnoImage(essay) {
+    if (!essay || !essay.fileId) return;
+    api.getTempUrls([essay.fileId]).then((map) => {
+      const url = map && map[essay.fileId];
+      if (url && essay === this.annoSource) this.setData({ imageUrl: url });
+    }).catch(() => {
+      // 图片拿不到时卡片会提示，不影响其余批改信息
+    });
+  },
+
+  layoutBoxes() {
+    const stageW = this.data.stageW;
+    const stageH = this.data.stageH;
+    if (!stageW || !stageH) return;
+    const annoItems = this.data.annoItems.map((item) => this.withPx(item, stageW, stageH));
+    this.setData({ annoItems });
+  },
+
+  withPx(item, stageW, stageH) {
+    const left = clamp(item.x * stageW, 0, Math.max(0, stageW - MIN_BOX_W));
+    const top = clamp(item.y * stageH, 0, Math.max(0, stageH - MIN_BOX_H));
+    const width = clamp(item.w * stageW, MIN_BOX_W, stageW - left);
+    const height = clamp(item.h * stageH, MIN_BOX_H, stageH - top);
+    return Object.assign({}, item, {
+      left,
+      top,
+      width,
+      height,
+      style: boxStyle(left, top, width, height)
+    });
+  },
+
+  onAnnoImageLoad(event) {
+    const detail = event.detail || {};
+    if (!detail.width || !detail.height) return;
+    this.annoRatio = { width: detail.width, height: detail.height };
+    this.createSelectorQuery()
+      .select('.anno-stage')
+      .boundingClientRect((rect) => {
+        const stageW = rect && rect.width ? rect.width : 0;
+        if (!stageW || this.annoRatio.width !== detail.width) return;
+        const stageH = stageW * detail.height / detail.width;
+        this.setData({ imgReady: true, stageW, stageH }, () => this.layoutBoxes());
+      })
+      .exec();
+  },
+
+  /* ---------- 作文图片批注：查看 ---------- */
+
+  onBoxTap(event) {
+    if (this.data.adjusting) return;
+    const index = Number(event.currentTarget.dataset.index);
+    const error = this.data.form.errors[index];
+    if (!error) return;
+    const lines = [`原文片段：${error.text || '（未填）'}`];
+    lines.push(`正确写法：${error.fix || '（无改动）'}`);
+    if (error.type) lines.push(`错误类型：${error.type}`);
+    if (error.note) lines.push(`说明：${error.note}`);
+    wx.showModal({
+      title: `纠错 ${index + 1}`,
+      content: lines.join('\n'),
+      showCancel: false,
+      confirmText: '知道了'
+    });
+  },
+
+  /* ---------- 作文图片批注：调整 ---------- */
+
+  startAdjust() {
+    if (!this.data.imgReady) {
+      api.toast('图片还没加载好');
+      return;
+    }
+    this.gesture = null;
+    this.setData({ adjusting: true });
+  },
+
+  cancelAdjust() {
+    this.gesture = null;
+    this.applyAnnotateFromEssay(this.annoSource || this.data.essay);
+    this.setData({ adjusting: false });
+  },
+
+  async finishAdjust() {
+    if (this.data.savingAnno) return;
+    const stageW = this.data.stageW;
+    const stageH = this.data.stageH;
+    if (!stageW || !stageH) {
+      this.setData({ adjusting: false });
+      return;
+    }
+    const items = this.data.annoItems.map((item) => {
+      if (!item.found) return { i: item.i, found: false };
+      return {
+        i: item.i,
+        found: true,
+        x: round4(clamp(item.left / stageW, 0, 1)),
+        y: round4(clamp(item.top / stageH, 0, 1)),
+        w: round4(clamp(item.width / stageW, 0.005, 1)),
+        h: round4(clamp(item.height / stageH, 0.004, 1))
+      };
+    });
+    this.setData({ savingAnno: true });
+    try {
+      const body = await api.call('/api/annotate/save', {
+        batchId: this.data.batchId,
+        essayId: this.data.essayId,
+        items
+      });
+      this.annoSource = body.essay;
+      this.applyAnnotateFromEssay(body.essay);
+      this.setData({ adjusting: false });
+      api.toast('批注位置已保存', 'success');
+    } catch (error) {
+      api.toast(error.message || '保存失败');
+    } finally {
+      this.setData({ savingAnno: false });
+    }
+  },
+
+  onBoxTouchStart(event) {
+    const target = event.currentTarget.dataset || {};
+    const item = this.data.annoItems[Number(target.index)];
+    const touch = event.touches && event.touches[0];
+    if (!item || !touch || !item.found) return;
+    this.gesture = {
+      index: Number(target.index),
+      resize: target.role === 'resize',
+      startX: touch.pageX,
+      startY: touch.pageY,
+      left: item.left,
+      top: item.top,
+      width: item.width,
+      height: item.height
+    };
+  },
+
+  onBoxTouchMove(event) {
+    const gesture = this.gesture;
+    if (!gesture) return;
+    const touch = event.touches && event.touches[0];
+    if (!touch) return;
+    const stageW = this.data.stageW;
+    const stageH = this.data.stageH;
+    const dx = touch.pageX - gesture.startX;
+    const dy = touch.pageY - gesture.startY;
+    let left = gesture.left;
+    let top = gesture.top;
+    let width = gesture.width;
+    let height = gesture.height;
+    if (gesture.resize) {
+      width = clamp(gesture.width + dx, MIN_BOX_W, stageW - gesture.left);
+      height = clamp(gesture.height + dy, MIN_BOX_H, stageH - gesture.top);
+    } else {
+      left = clamp(gesture.left + dx, 0, stageW - gesture.width);
+      top = clamp(gesture.top + dy, 0, stageH - gesture.height);
+    }
+    const path = `annoItems[${gesture.index}]`;
+    this.setData({
+      [`${path}.left`]: left,
+      [`${path}.top`]: top,
+      [`${path}.width`]: width,
+      [`${path}.height`]: height,
+      [`${path}.style`]: boxStyle(left, top, width, height)
+    });
+  },
+
+  onBoxTouchEnd() {
+    this.gesture = null;
+  },
+
+  onBoxDelete(event) {
+    const index = Number(event.currentTarget.dataset.index);
+    if (!this.data.annoItems[index]) return;
+    this.setData({ [`annoItems[${index}].found`]: false });
+  },
+
+  onMissingTap(event) {
+    const index = Number(event.currentTarget.dataset.index);
+    const item = this.data.annoItems[index];
+    if (!item) return;
+    const stageW = this.data.stageW || 1;
+    const stageH = this.data.stageH || 1;
+    const w = 0.3;
+    const h = 0.06;
+    const merged = this.withPx(Object.assign({}, item, {
+      found: true,
+      x: round4((1 - w) / 2),
+      y: round4((1 - h) / 2),
+      w,
+      h
+    }), stageW, stageH);
+    this.setData({
+      [`annoItems[${index}]`]: merged,
+      adjusting: true
+    });
+  },
+
+  /* ---------- 作文图片批注：重新定位 ---------- */
+
+  async relocateAnno() {
+    if (this.data.relocating) return;
+    const essay = this.annoSource || this.data.essay;
+    if (!essay || !essay.fileId) {
+      api.toast('找不到作文图片');
+      return;
+    }
+    const confirmed = await new Promise((resolve) => {
+      wx.showModal({
+        title: 'AI 定位批注',
+        content: this.data.annoMissing || this.data.annoStale
+          ? '将调用 AI 在作文图片上标出每条纠错的位置，继续吗？'
+          : '将重新调用 AI 定位，覆盖当前所有批注位置，继续吗？',
+        success: (res) => resolve(!!res.confirm),
+        fail: () => resolve(false)
+      });
+    });
+    if (!confirmed) return;
+    this.setData({ relocating: true });
+    try {
+      const urls = await api.getTempUrls([essay.fileId]);
+      const imageUrl = urls && urls[essay.fileId];
+      if (!imageUrl) throw new Error('图片临时地址获取失败，请稍后重试');
+      const body = await api.call('/api/annotate/locate', {
+        batchId: this.data.batchId,
+        essayId: this.data.essayId,
+        imageUrl
+      }, 'POST', { timeout: 120000 });
+      this.annoSource = body.essay;
+      this.applyAnnotateFromEssay(body.essay);
+      const missed = Number(body.missed) || 0;
+      api.toast(missed ? `已定位 ${body.located} 条，${missed} 条可手动补框` : '定位完成', 'success');
+    } catch (error) {
+      api.toast(error.message || '定位失败');
+    } finally {
+      this.setData({ relocating: false });
+    }
+  },
+
   async aiEditComment() {
     const draft = String(this.data.form.comment || '').trim();
     if (!draft) {
@@ -169,7 +462,9 @@ Page({
       const body = await api.call('/api/comment/edit', {
         batchId: this.data.batchId,
         essayId: this.data.essayId,
-        draft
+        draft,
+        // 带上编辑中的识别文字：改错没保存时，评语也以修订后的原文为准
+        transcription: String(this.data.form.transcription || '').trim()
       }, 'POST', { timeout: 60000 });
       this.setData({ 'form.comment': body.comment || draft });
       api.toast('评语已生成，可继续修改', 'success');
@@ -233,11 +528,16 @@ Page({
         confirmed: true,
         reviewedAt: new Date().toISOString()
       });
-      await api.call('/api/review', {
+      const body = await api.call('/api/review', {
         batchId: this.data.batchId,
         essayId: this.data.essayId,
         review
       });
+      if (body && body.essay) {
+        // 保存复核后纠错清单可能变了，批注过期状态跟着服务端返回更新
+        this.annoSource = body.essay;
+        this.applyAnnotateFromEssay(body.essay);
+      }
       api.toast('修改已保存', 'success');
       await this.load();
     } catch (error) {
@@ -252,6 +552,18 @@ function lines(value) {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(Math.max(min, max), value));
+}
+
+function round4(value) {
+  return Math.round(value * 10000) / 10000;
+}
+
+function boxStyle(left, top, width, height) {
+  return 'left:' + left + 'px;top:' + top + 'px;width:' + width + 'px;height:' + height + 'px;';
 }
 
 function modalConfirm(title, content) {

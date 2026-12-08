@@ -175,8 +175,30 @@ function createHandler(store) {
         const batch = await domain.getBatch(store, auth.ownerKey, body.batchId);
         const essay = (batch.essays || []).find((item) => item.id === body.essayId);
         if (!essay) throw Object.assign(new Error('作文记录不存在'), { status: 404 });
-        const comment = await editComment(batch, essay, effectiveResult(essay), draft);
+        const result = effectiveResult(essay);
+        // 老师改过识别文字但还没保存复核时，优先用页面带来的最新原文
+        const override = cleanText(body.transcription, 12000);
+        if (result && override) result.transcription = override;
+        const comment = await editComment(batch, essay, result, draft);
         return sendJson(res, 200, { ok: true, comment });
+      }
+
+      if (url.pathname === '/api/annotate/locate' && req.method === 'POST') {
+        if (!imageUrlAllowed(body.imageUrl)) {
+          throw Object.assign(new Error('作文图片地址无效'), { status: 400 });
+        }
+        const located = await domain.locateEssayAnnotations(store, auth.ownerKey, body);
+        return sendJson(res, 200, {
+          ok: true,
+          essay: located.result.essay,
+          located: located.result.located,
+          missed: located.result.missed
+        });
+      }
+
+      if (url.pathname === '/api/annotate/save' && req.method === 'POST') {
+        const saved = await domain.saveEssayAnnotations(store, auth.ownerKey, body);
+        return sendJson(res, 200, { ok: true, essay: saved.result.essay });
       }
 
       if (url.pathname === '/api/export.csv' && req.method === 'POST') {

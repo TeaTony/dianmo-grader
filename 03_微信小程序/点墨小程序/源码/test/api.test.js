@@ -124,6 +124,9 @@ test('完整主流程：建批次、登记作文、异步批改、复核、导�
   assert.equal(generatedComment.status, 200);
   assert.match(generatedComment.body.comment, /时态/);
 
+  // 老师修订识别文字（AI 认错单词 + 补了一句），以人工文本为准
+  const correctedTranscription =
+    'My old thing is a watch.\nIt was from my grandpa and it still works.';
   const reviewed = await request('POST', '/api/review', {
     batchId,
     essayId: batch.essays[0].id,
@@ -137,7 +140,7 @@ test('完整主流程：建批次、登记作文、异步批改、复核、导�
       suggestions: result.suggestions,
       pointsDetail: result.pointsDetail,
       errors: result.errors,
-      transcription: result.transcription,
+      transcription: correctedTranscription,
       teacherNote: '重点提醒时态',
       confirmed: true
     }
@@ -148,6 +151,23 @@ test('完整主流程：建批次、登记作文、异步批改、复核、导�
   assert.equal(reviewed.body.essay.review.teacherNote, '重点提醒时态');
   assert.equal(reviewed.body.essay.review.errors.length, result.errors.length);
   assert.equal(reviewed.body.essay.review.pointsDetail.length, result.pointsDetail.length);
+  assert.equal(reviewed.body.essay.review.transcription, correctedTranscription, '识别文字修订应原样保存（含换行）');
+  assert.equal(reviewed.body.essay.review.wordCount, 15, '词数应按修订后的文本重算');
+  assert.equal(
+    reviewed.body.essay.identifier.firstSentence,
+    'My old thing is a watch.',
+    '批次列表首句应以修订后的文本为准'
+  );
+
+  // 未保存的修订原文也能用于评语扩写
+  const editedComment = await request('POST', '/api/comment/edit', {
+    batchId,
+    essayId: batch.essays[0].id,
+    draft: '补上修订后的细节',
+    transcription: 'Teacher corrected the transcription before saving.'
+  });
+  assert.equal(editedComment.status, 200);
+  assert.match(editedComment.body.comment, /补上修订后的细节/);
 
   const exported = await request('POST', '/api/export.csv', { id: batchId });
   assert.equal(exported.status, 200);
@@ -167,6 +187,113 @@ test('不同教师的批次完全隔离', async () => {
   assert.equal(state.status, 200);
   assert.equal(state.body.me.authorized, true);
   assert.deepEqual(state.body.batches, []);
+});
+
+test('批注定位：批改后自动定位、手动保存、纠错变化后过期', async () => {
+  const created = await request('POST', '/api/batch/create', {
+    title: '批注定位测试',
+    points: ['要点一']
+  });
+  assert.equal(created.status, 200);
+  const batchId = created.body.batch.id;
+
+  const ticket = await request('POST', '/api/upload/ticket', { kind: 'essay', batchId, ext: 'jpg' });
+  const fileId = `cloud://test-env.bucket/${ticket.body.path}`;
+  const registered = await request('POST', '/api/essay/register', {
+    batchId,
+    fileId,
+    imageUrl: 'http://127.0.0.1:9999/anno.jpg',
+    fileName: 'anno-test.jpg'
+  });
+  assert.equal(registered.status, 200);
+  const essayId = registered.body.essay.id;
+
+  const started = await request('POST', '/api/grade/start', {
+    batchId,
+    imageUrls: { [essayId]: 'http://127.0.0.1:9999/anno.jpg' }
+  });
+  assert.equal(started.status, 200);
+
+  let batch;
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const status = await request('GET', `/api/grade/status?batchId=${encodeURIComponent(batchId)}`);
+    batch = status.body.batch;
+    if (batch.gradeJob.state === 'done' && batch.essays[0].annotate) break;
+  }
+  assert.equal(batch.gradeJob.state, 'done');
+  const essay = batch.essays[0];
+  assert.ok(essay.annotate, '批改完成后应自动定位批注');
+  assert.equal(essay.annotate.version, 1);
+  assert.equal(essay.annotate.items.length, essay.ai.errors.length);
+  assert.equal(essay.annotate.items[0].found, true);
+  assert.equal(essay.annotateStale, false);
+
+  const errorCount = essay.ai.errors.length;
+
+  const located = await request('POST', '/api/annotate/locate', {
+    batchId,
+    essayId,
+    imageUrl: 'http://127.0.0.1:9999/anno.jpg'
+  });
+  assert.equal(located.status, 200);
+  assert.equal(located.body.essay.annotate.items.length, errorCount);
+  assert.equal(located.body.essay.annotate.items[0].found, true);
+  assert.equal(located.body.located + located.body.missed, errorCount);
+
+  const badLocate = await request('POST', '/api/annotate/locate', {
+    batchId,
+    essayId,
+    imageUrl: 'ftp://example.com/anno.jpg'
+  });
+  assert.equal(badLocate.status, 400);
+
+  const saved = await request('POST', '/api/annotate/save', {
+    batchId,
+    essayId,
+    items: [{ i: 0, found: true, x: 0.11, y: 0.22, w: 0.3, h: 0.04 }]
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.essay.annotate.items[0].x, 0.11);
+  assert.equal(saved.body.essay.annotate.items[0].y, 0.22);
+
+  const badSaved = await request('POST', '/api/annotate/save', {
+    batchId,
+    essayId,
+    items: [
+      { i: 0, found: true, x: 5, y: -3, w: 0.2, h: 0.05 },
+      { i: 99, found: true, x: 0.1, y: 0.1, w: 0.2, h: 0.05 }
+    ]
+  });
+  assert.equal(badSaved.status, 200);
+  assert.equal(badSaved.body.essay.annotate.items.length, errorCount, '越界条目应丢弃并补齐等长数组');
+  assert.ok(badSaved.body.essay.annotate.items[0].x >= 0 && badSaved.body.essay.annotate.items[0].x <= 1);
+  assert.ok(badSaved.body.essay.annotate.items[0].y >= 0 && badSaved.body.essay.annotate.items[0].y <= 1);
+
+  const result = essay.ai;
+  const reviewed = await request('POST', '/api/review', {
+    batchId,
+    essayId,
+    review: {
+      score: result.score,
+      tier: result.tier,
+      dimensions: result.dimensions,
+      comment: result.comment,
+      deductions: result.deductions,
+      problems: result.problems,
+      suggestions: result.suggestions,
+      pointsDetail: result.pointsDetail,
+      errors: [{ text: 'changed error', fix: 'changed fix', type: '语法', note: '' }],
+      transcription: result.transcription,
+      confirmed: true
+    }
+  });
+  assert.equal(reviewed.status, 200);
+  assert.equal(reviewed.body.essay.annotateStale, true, '纠错清单变化后批注应标记为过期');
+
+  const fetched = await request('GET', `/api/batch/get?id=${encodeURIComponent(batchId)}`);
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.body.batch.essays[0].annotateStale, true);
 });
 
 test('删除批次返回待清理的云文件', async () => {
