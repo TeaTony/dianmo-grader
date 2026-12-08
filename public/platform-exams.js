@@ -119,8 +119,17 @@
         '<div class="platform-form-grid"><label>班级<select id="examClass"><option value="">不指定</option>' +
           classes.map((c) => '<option value="' + D.esc(c.id) + '" data-name="' + D.esc(c.name) + '"' +
             (exam && exam.classId === c.id ? ' selected' : '') + '>' + D.esc(c.name) + '</option>').join('') +
-        '</select></label><label>分制<input type="number" id="examScore" value="' + D.esc(exam ? exam.scoreTotal : 100) + '"></label></div>' +
-        '<label>题目要求<textarea id="examRequirement">' + D.esc(exam ? exam.requirement : '') + '</textarea></label>' +
+        '</select></label><label>分制<input type="number" id="examScore" value="' + D.esc(exam ? exam.scoreTotal : 25) + '"></label></div>' +
+        '<div class="platform-form-grid"><label>年级<input id="examGrade" value="' + D.esc(exam ? exam.grade : '') + '" placeholder="如 九年级"></label>' +
+        '<label>词数要求<input id="examWordLimit" value="' + D.esc(exam ? exam.wordLimit : '') + '" placeholder="如 100 词左右"></label></div>' +
+        '<label>题目材料<textarea id="examPrompt">' + D.esc(exam ? exam.prompt : '') + '</textarea></label>' +
+        '<label>写作要求<textarea id="examRequirement">' + D.esc(exam ? exam.requirement : '') + '</textarea></label>' +
+        '<label>评价点<textarea id="examPoints" placeholder="每行一个">' +
+          D.esc(((exam && exam.evaluationPoints) || []).join('\n')) + '</textarea></label>' +
+        '<div class="platform-form-grid"><label>评分体系<select id="examRubric">' +
+          ['苏州中考 25 分制','高考体系评分标准','自定义评分标准'].map(function (text) {
+            return '<option' + (exam && exam.rubric === text ? ' selected' : '') + '>' + text + '</option>';
+          }).join('') + '</select></label></div>' +
       '</form>',
       '<button class="btn" id="examSave">保存</button><button class="btn ghost" data-platform-close="modal">取消</button>');
     document.getElementById('examSave').addEventListener('click', async function () {
@@ -130,9 +139,15 @@
         title: document.getElementById('examTitle').value.trim(),
         classId: cls.value,
         className: cls.selectedOptions[0] && cls.selectedOptions[0].getAttribute('data-name') || '',
-        grade: '',
+        grade: document.getElementById('examGrade').value.trim(),
         scoreTotal: Number(document.getElementById('examScore').value) || 100,
-        requirement: document.getElementById('examRequirement').value.trim()
+        wordLimit: document.getElementById('examWordLimit').value.trim(),
+        prompt: document.getElementById('examPrompt').value.trim(),
+        requirement: document.getElementById('examRequirement').value.trim(),
+        rubric: document.getElementById('examRubric').value,
+        evaluationPoints: document.getElementById('examPoints').value.split(/\n+/).map(function (line) {
+          return line.trim();
+        }).filter(Boolean)
       };
       if (!payload.title) return alert('请输入考试名称');
       this.disabled = true;
@@ -159,6 +174,7 @@
       '</div>' +
       '<div class="platform-section"><h4>学生名单</h4><div id="examRosterTable"></div></div>',
       '<button class="btn" data-exam-act="import">导入学生</button>' +
+      '<button class="btn ghost" data-exam-act="match">条码匹配</button>' +
       '<button class="btn ghost" data-exam-act="grade">自动批阅</button>' +
       '<button class="btn ghost" data-exam-act="export">导出成绩</button>' +
       '<button class="btn ghost" data-exam-act="open-batch">打开批改</button>');
@@ -191,6 +207,7 @@
       if (!b) return;
       const act = b.getAttribute('data-exam-act');
       if (act === 'import') openExamImport(exam);
+      else if (act === 'match') openExamBarcode(exam);
       else if (act === 'grade') startExamGrading(exam);
       else if (act === 'export') exportExam(exam);
       else if (act === 'open-batch') {
@@ -202,8 +219,33 @@
 
   function openExamImport(exam) {
     D.platformModal('批量导入学生',
-      '<div class="platform-form"><label>每行一名学生，格式“考号 姓名”或“考号,姓名”<textarea id="examImportText" style="min-height:220px"></textarea></label></div>',
+      '<div class="platform-form"><label>Excel / CSV 名单 <span class="platform-field-note">支持 .xlsx / .csv，最大 5 MB</span>' +
+        '<input id="examImportFile" type="file" accept=".xlsx,.csv"></label>' +
+        '<label>或直接粘贴名单，每行“考号 姓名”<textarea id="examImportText" style="min-height:180px"></textarea></label></div>',
       '<button class="btn" id="examImportGo">导入</button><button class="btn ghost" data-platform-close="modal">取消</button>');
+    document.getElementById('examImportFile').addEventListener('change', async function () {
+      const file = this.files && this.files[0];
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) return alert('导入文件不能超过 5 MB');
+      const dataBase64 = await new Promise(function (resolve, reject) {
+        const reader = new FileReader();
+        reader.onload = function () { resolve(String(reader.result || '')); };
+        reader.onerror = function () { reject(new Error('文件读取失败')); };
+        reader.readAsDataURL(file);
+      });
+      this.disabled = true;
+      try {
+        await action('exam.import-file', { id: exam.id, name: file.name, dataBase64: dataBase64 });
+        D.closePlatformModal();
+        D.closePlatformDrawer();
+        await D.reload();
+        renderExams();
+        openExamDetail(P.workspace.exams.find(function (item) { return item.id === exam.id; }));
+      } catch (err) {
+        alert(err.message);
+        this.disabled = false;
+      }
+    });
     document.getElementById('examImportGo').addEventListener('click', async function () {
       const text = document.getElementById('examImportText').value.trim();
       if (!text) return alert('请输入学生名单');

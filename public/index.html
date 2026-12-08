@@ -54,20 +54,14 @@
       <button data-v="writingideas" data-title="写作思路">
         <span class="nav-ico">09</span><span>写作思路</span>
       </button>
-      <button data-v="workbench" data-title="批改记录">
+      <button data-v="reviews" data-title="批改记录">
         <span class="nav-ico">10</span><span>批改记录</span>
       </button>
-      <button data-v="records" data-title="记录与统计">
-        <span class="nav-ico">11</span><span>记录与统计</span>
-      </button>
-      <button data-v="archive" data-title="学生档案">
-        <span class="nav-ico">12</span><span>学生档案</span>
-      </button>
       <button data-v="settings" data-title="批改设置">
-        <span class="nav-ico">13</span><span>批改设置</span>
+        <span class="nav-ico">11</span><span>批改设置</span>
       </button>
       <button data-v="help" data-title="使用帮助">
-        <span class="nav-ico">14</span><span>使用帮助</span>
+        <span class="nav-ico">12</span><span>使用帮助</span>
       </button>
     </nav>
   </aside>
@@ -102,6 +96,7 @@
   <section class="view" id="view-organizations"></section>
   <section class="view" id="view-exams"></section>
   <section class="view" id="view-writingideas"></section>
+  <section class="view" id="view-reviews"></section>
   <section class="view" id="view-newspaper"></section>
   <section class="view" id="view-help"></section>
 
@@ -412,11 +407,15 @@
   <footer class="editor-drawer__foot" id="reviewDrawerFoot"></footer>
 </aside>
 
+<script src="/vendor/jsbarcode.min.js"></script>
+<script src="/vendor/zxing.min.js"></script>
 <script src="/auth-client.js"></script>
 <script src="/app.js"></script>
 <script src="/platform.js"></script>
+<script src="/platform-reviews.js"></script>
 <script src="/platform-tasks.js"></script>
 <script src="/platform-upload.js"></script>
+<script src="/platform-barcode.js"></script>
 <script src="/platform-library.js"></script>
 <script src="/platform-reports.js"></script>
 <script src="/platform-exams.js"></script>

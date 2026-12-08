@@ -206,23 +206,57 @@
     const classes = P.workspace.classes || [];
     D.platformModal('单篇批改作文',
       '<form class="platform-form" id="singleReviewForm">' +
-        '<label>作文题目<input id="srTitle" type="text" value="单篇作文批改"></label>' +
-        '<div class="platform-form-grid"><label>班级<select id="srClass"><option value="">不指定班级</option>' +
+        '<div class="platform-form-grid"><label>作文题目<input id="srTitle" type="text" value="" placeholder="请输入作文题目"></label>' +
+        '<label>班级<select id="srClass"><option value="">不指定班级</option>' +
           classes.map((c) => '<option value="' + D.esc(c.id) + '" data-name="' + D.esc(c.name) + '">' + D.esc(c.name) + '</option>').join('') +
-        '</select></label><label>作文图片<input id="srFile" type="file" accept="image/*"></label></div>' +
+        '</select></label></div>' +
+        '<div class="platform-form-grid"><label>作文题型<select id="srType"><option>命题作文</option><option>半命题作文</option><option>材料作文</option><option>题目自拟</option></select></label>' +
+        '<label>分制<select id="srScale"><option>25分制</option></select></label></div>' +
+        '<label>题目材料<input id="srPrompt" placeholder="可选，填写作文题、材料或情境"></label>' +
+        '<label>写作要求与评价点<textarea id="srRequirement" placeholder="每行一个要求或评价点"></textarea></label>' +
+        '<label>作文图片 <span class="platform-field-note">1–4 张，按页面顺序选择</span><input id="srFile" type="file" accept="image/*" multiple></label>' +
+        '<div class="platform-upload-note">同一篇作文的多张图片会合并在同一次批改中识别。</div>' +
       '</form>',
       '<button class="btn" id="srGo">上传并批改</button><button class="btn ghost" data-platform-close="modal">取消</button>');
     document.getElementById('srGo').addEventListener('click', async function () {
-      const file = document.getElementById('srFile').files[0];
-      if (!file) return alert('请选择作文图片');
+      const pickedFiles = Array.from(document.getElementById('srFile').files || []);
+      if (pickedFiles.length > 4) return alert('单篇作文最多上传 4 张图片，请按页面顺序重新选择。');
+      const files = pickedFiles;
+      if (!files.length) return alert('请选择作文图片');
       this.disabled = true;
       try {
         const title = document.getElementById('srTitle').value.trim() || '单篇作文批改';
         const cls = document.getElementById('srClass');
         const className = cls.selectedOptions[0] && cls.selectedOptions[0].getAttribute('data-name') || '';
-        const created = await D.api('/api/batch/create', { title: title, className: className, points: [] });
-        const dataUrl = await fileDataUrl(file);
-        const uploaded = await D.api('/api/upload', { batchId: created.batch.id, name: file.name, dataUrl: dataUrl });
+        const points = document.getElementById('srRequirement').value.split(/\n+/).map(function (line) {
+          return line.trim();
+        }).filter(Boolean);
+        const created = await D.api('/api/batch/create', {
+          title: title,
+          className: className,
+          points: points,
+          prompt: document.getElementById('srPrompt').value.trim(),
+          requirement: document.getElementById('srRequirement').value.trim(),
+          scoreScale: document.getElementById('srScale').value,
+          wordLimit: '',
+          format: document.getElementById('srType').value
+        });
+        const images = [];
+        for (const file of files) {
+          if (typeof window.compress === 'function') {
+            images.push(await window.compress(file));
+          } else {
+            images.push({ dataUrl: await fileDataUrl(file) });
+          }
+        }
+        const shot = typeof window.identityShot === 'function' ? await window.identityShot(files[0]) : '';
+        const uploaded = await D.api('/api/upload', {
+          batchId: created.batch.id,
+          name: files[0].name,
+          dataUrl: images[0].dataUrl,
+          extraPages: images.slice(1).map(function (image) { return image.dataUrl; }),
+          shot: shot
+        });
         if (!uploaded.ok) throw new Error(uploaded.error || '上传失败');
         const state = await D.api('/api/state');
         if (state.settings && state.settings.hasKey) {

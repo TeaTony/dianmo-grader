@@ -9,7 +9,7 @@ function uid(prefix) {
 function createDefaultWorkspace() {
   const now = new Date().toISOString();
   return {
-    version: 1,
+    version: 2,
     classes: [],
     tasks: [],
     questions: [
@@ -115,10 +115,11 @@ function createDefaultWorkspace() {
     growthReports: [],
     newspapers: [],
     settings: {
+      autoSave: true,
       highlightFocus: ['好评', '差评', '错别字/语法'],
       dimensions: ['中心', '内容', '审题', '思想', '情感', '文体', '结构', '表达'],
       polishTypes: ['标准润色'],
-      scoreScale: '100分制',
+      scoreScale: '25分制',
       smartCrop: true,
       smartScan: true,
       export: {
@@ -148,7 +149,7 @@ function normalizeWorkspace(value) {
   out.settings = Object.assign({}, base.settings, source.settings || {});
   out.settings.export = Object.assign({}, base.settings.export, (source.settings && source.settings.export) || {});
   out.settings.secondDraft = Object.assign({}, base.settings.secondDraft, (source.settings && source.settings.secondDraft) || {});
-  out.version = 1;
+  out.version = 2;
   return out;
 }
 

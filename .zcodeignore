@@ -1,0 +1,57 @@
+# ─────────────────────────────────────────────
+#  运行时数据目录
+#  里面是真实的批改记录、学生姓名与作文照片（含未成年人个人信息），
+#  绝对不要提交到仓库。程序首次启动会自动创建这个目录。
+# ─────────────────────────────────────────────
+data/
+
+# 打包与备份
+*.zip
+*_备份/
+*副本/
+*_副本/
+
+# 系统杂物
+.DS_Store
+__MACOSX/
+._*
+Thumbs.db
+desktop.ini
+
+# 日志与临时文件
+*.log
+*.tmp
+*.swp
+*~
+
+# ===== ↑ 以上同步自 .gitignore（「从 .gitignore 同步」只重写以上部分）=====
+.git/
+.hg/
+.svn/
+node_modules/
+bower_components/
+jspm_packages/
+__pycache__/
+site-packages/
+venv/
+coverage/
+htmlcov/
+lcov-report/
+cmakefiles/
+cmake-build-*/
+bazel-*/
+pods/
+deriveddata/
+storybook-static/
+playwright-report/
+test-results/
+allure-results/
+allure-report/
+cdk.out/
+*.egg-info/
+*.dist-info/
+eggs/
+pip-wheel-metadata/
+wheels/
+# ----- ↑ 以上为 ZCode 默认排除规则（自定义规则请写在本行下方，不会被同步/恢复改动）-----
+# 自定义规则写在下方（本行提示可删除）

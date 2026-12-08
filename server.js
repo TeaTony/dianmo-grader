@@ -114,15 +114,15 @@ const DEFAULT_PROMPT = loadDefaultPrompt();
 const OUTPUT_CONTRACT = `【输出要求】
 只输出一个 JSON 对象，不要任何解释文字，不要 markdown 代码块包裹，也不要增加下面没列出的字段。字段结构如下（示例里的数字、枚举值和说明文字都必须换成这一篇的真实判定结果，不要照抄示例文字）：
 {
-  "transcription": "识别出的学生作文原文，无法辨认处写【?】",
+  "transcription": "只识别学生在作答区域手写或作答的作文正文；卷面印刷的题干、要点说明、模板、范文、姓名栏不得录入，无法辨认处写【?】",
   "wordCount": 96,
   "studentInfo": {
     "name": "卷面上写出的学生姓名，没有就空字符串",
     "className": "卷面上写出的班级，没有就空字符串",
     "seatNo": "卷面上写出的考号或学号，没有就空字符串"
   },
-  "essayTitle": "学生自己写的作文标题，没写就空字符串",
-  "firstSentence": "正文第一句话（不含标题），没识别到就空字符串",
+  "essayTitle": "学生自己手写的作文标题，没写就空字符串；不要拿印刷题干冒充",
+  "firstSentence": "学生作答正文的第一句话（不含标题），没识别到就空字符串",
   "score": 18,
   "tier": "二档（良好）",
   "dimensions": { "content": 7, "language": 7, "structure": 2, "handwriting": 2 },
@@ -145,6 +145,12 @@ const OUTPUT_CONTRACT = `【输出要求】
 }
 
 写法要求：covered 只写 true 或 false（布尔值，不要写「是」「已覆盖」或带引号的字符串）；没有内容的数组写 []，没有内容的字符串写空字符串，不要写 null，也不要漏字段。
+
+【学生作答与题干边界】
+- transcription、wordCount、essayTitle、firstSentence 只对应学生本人手写或作答的内容。
+- 卷面上的印刷题干、写作提示、要点说明、模板、范文、页码和姓名栏都不属于学生作答。
+- 题面明确提供的已给句、称呼、开头或落款，即使学生原样照抄，也不得写进 transcription 或 wordCount；若判断学生是在照抄，只在 plagiarism 中标记，不要拿题干内容冒充学生原文。
+- 学生自己组织并写出的正文才属于学生作文；题面没有提供、由学生自己写出的称呼、开头、结尾和落款，应正常录入。
 
 枚举字段只能取下面列出的值：
 - tier：一档（优秀）／二档（良好）／三档（合格）／四档（较差）／五档（极差）
@@ -1125,8 +1131,10 @@ function applyIdentityScan(essay, merged, read, force) {
 
 function buildUserText(batch, essay) {
   const pts = (batch.points || []).filter(Boolean);
-  let t = '';
+  let t = '【题目信息：以下由教师提供，仅用于理解题目和评分，不属于学生作答】\n';
   t += '作文题目：' + (batch.title || '（未填写）') + '\n';
+  if (batch.prompt) t += '题目材料与情境：' + batch.prompt + '\n';
+  if (batch.requirement) t += '写作要求：' + batch.requirement + '\n';
   if (batch.wordLimit) t += '本题词数要求：' + batch.wordLimit + '\n';
   if (batch.format) t += '文体：' + batch.format + '\n';
   if (pts.length) {
@@ -1139,6 +1147,9 @@ function buildUserText(batch, essay) {
     t += '本批次班级（教师后台填写，仅供你了解背景；这不是卷面内容，绝对不要填进 studentInfo）：' + batch.className + '\n';
   }
   t += '作文编号：' + essay.no + ' 号\n\n';
+  t += '【卷面识别边界】\n';
+  t += '只识别学生写在作答区域的内容作为学生作文。卷面印刷的题干、写作提示、要点说明、模板、范文和姓名栏都不是学生作答，不得写进 transcription、wordCount、essayTitle 或 firstSentence。\n';
+  t += '题面明确提供的已给句、称呼、开头或落款，即使学生原样照抄，也不得计入学生原文；题面没有提供、由学生自己写出的内容才正常录入。\n\n';
   t += '请严格按照评分标准批改这篇学生手写英语作文，只返回 JSON。';
   return t;
 }
@@ -1479,8 +1490,19 @@ async function callModel(settings, prompt, batch, essay) {
   // 范文不再搭批改这趟车：批改的 JSON 里已经有原文、要点明细、逐句纠错、问题、建议、评语，
   // 再塞一段 100 词范文会把输出拉长三四成，撞上 max_tokens 时整篇批改作废。
   // 范文改由 /api/essay/model 单独生成（见 callModelForEssay）。
-  const userText = buildUserText(batch, essay);
-  const r = await askWithImage(settings, prompt, userText, buf, essay.mime, isValidGrading);
+  const images = [{ buf: buf, mime: essay.mime }];
+  for (const page of (Array.isArray(essay.pages) ? essay.pages : [])) {
+    try {
+      images.push({ buf: await fsp.readFile(path.join(UPLOAD_DIR, page)), mime: 'image/jpeg' });
+    } catch (_) { /* 缺失的分页不阻断主图批改 */ }
+  }
+  const pageNote = images.length > 1
+    ? '\n\n【多页说明】这条消息包含同一篇作文的 ' + images.length + ' 张连续页面，请按顺序合并识别后批改。'
+    : '';
+  const userText = buildUserText(batch, essay) + pageNote;
+  const r = images.length > 1
+    ? await askWithImages(settings, prompt, userText, images, isValidGrading)
+    : await askWithImage(settings, prompt, userText, buf, essay.mime, isValidGrading);
   if (!r.ok) return r;
   return { ok: true, result: normalizeResult(r.data) };
 }
@@ -2681,7 +2703,7 @@ async function serveUpload(req, res, pathname) {
 async function removeFiles(essays) {
   let failed = 0;
   for (const e of essays) {
-    const files = [e.file, e.identityShot].filter(Boolean);
+    const files = [e.file, e.identityShot].concat(Array.isArray(e.pages) ? e.pages : []).filter(Boolean);
     for (const f of files) {
       try {
         await fsp.unlink(path.join(UPLOAD_DIR, f));
@@ -2740,10 +2762,6 @@ function buildWorkspaceResponse(workspace, db, students) {
       });
     }
   });
-  const classes = Array.from(classMap.values()).map(function (c) {
-    const members = (students.students || []).filter(function (s) { return normKey(s.className) === normKey(c.name); });
-    return Object.assign({}, c, { studentCount: members.length });
-  });
   const tasks = (workspace.tasks || []).map(function (task) {
     const batch = findBatch(db, task.batchId);
     const essays = batch ? batch.essays || [] : [];
@@ -2752,6 +2770,16 @@ function buildWorkspaceResponse(workspace, db, students) {
       submissionCount: essays.length,
       doneCount: essays.filter(function (e) { return e.status === 'done'; }).length,
       reviewedCount: essays.filter(function (e) { return e.reviewed; }).length
+    });
+  });
+  const classes = Array.from(classMap.values()).map(function (c) {
+    const members = (students.students || []).filter(function (s) { return normKey(s.className) === normKey(c.name); });
+    const classTasks = tasks.filter(function (t) { return normKey(t.className) === normKey(c.name); });
+    return Object.assign({}, c, {
+      studentCount: members.length,
+      taskCount: classTasks.filter(function (t) { return t.type !== 'exercise'; }).length,
+      exerciseCount: classTasks.filter(function (t) { return t.type === 'exercise'; }).length,
+      submissionCount: classTasks.reduce(function (n, t) { return n + Number(t.submissionCount || 0); }, 0)
     });
   });
   return Object.assign({}, workspace, { classes: classes, tasks: tasks });
@@ -3012,6 +3040,9 @@ async function runWorkspaceAction(body) {
         id: batchId,
         title: title,
         className: className,
+        prompt: String(body.prompt || body.material || '').trim(),
+        requirement: String(body.requirement || '').trim(),
+        scoreScale: String(body.scoreScale || '').trim(),
         wordLimit: String(body.wordLimit || '').trim(),
         format: String(body.format || '').trim(),
         points: points,
@@ -3023,16 +3054,31 @@ async function runWorkspaceAction(body) {
       const task = {
         id: workspaceUid('t_'),
         type: body.type === 'exercise' ? 'exercise' : 'composition',
+        taskType: String(body.taskType || (body.type === 'exercise' ? 'exercise' : '命题作文')),
         title: title,
         classId: cls ? cls.id : '',
         className: className,
         dueAt: String(body.dueAt || ''),
-        scoreScale: String(body.scoreScale || '100分制'),
+        scoreScale: String(body.scoreScale || '25分制'),
+        scoreMin: body.scoreMin === undefined ? null : Number(body.scoreMin),
+        scoreMax: body.scoreMax === undefined ? null : Number(body.scoreMax),
         prompt: String(body.prompt || ''),
         requirement: String(body.requirement || ''),
+        material: String(body.material || body.prompt || ''),
+        source: String(body.source || '教师自拟'),
+        grade: String(body.grade || ''),
+        term: String(body.term || ''),
+        unit: String(body.unit || ''),
+        wordLimit: String(body.wordLimit || (body.type === 'exercise' ? '' : '100 词左右')),
+        format: String(body.format || ''),
         polishTypes: Array.isArray(body.polishTypes) ? body.polishTypes : [],
-        rubric: String(body.rubric || '高考体系评分标准'),
+        rubric: String(body.rubric || '苏州中考 25 分制'),
+        evaluationPoints: Array.isArray(body.evaluationPoints) ? body.evaluationPoints : [],
+        allowOptimizeTitle: body.allowOptimizeTitle !== false,
+        visibleAfterReview: body.visibleAfterReview !== false,
+        materialImages: Array.isArray(body.materialImages) ? body.materialImages : [],
         reviewState: '',
+        publishState: 'published',
         batchId: batchId,
         createdAt: now,
         updatedAt: now
@@ -3043,16 +3089,30 @@ async function runWorkspaceAction(body) {
     } else if (action === 'task.update') {
       const task = workspace.tasks.find(function (t) { return t.id === body.id; });
       if (!task) throw new Error('任务不存在');
-      ['title', 'dueAt', 'scoreScale', 'prompt', 'requirement', 'rubric'].forEach(function (key) {
+      ['title', 'taskType', 'dueAt', 'scoreScale', 'prompt', 'requirement', 'material', 'source',
+        'grade', 'term', 'unit', 'wordLimit', 'format', 'rubric', 'publishState', 'reviewState']
+        .forEach(function (key) {
         if (body[key] !== undefined) task[key] = String(body[key] || '');
       });
-      if (body.reviewState !== undefined) task.reviewState = String(body.reviewState || '');
+      if (body.classId !== undefined) task.classId = String(body.classId || '');
+      if (body.className !== undefined) task.className = String(body.className || '').trim();
       if (Array.isArray(body.polishTypes)) task.polishTypes = body.polishTypes;
+      if (Array.isArray(body.evaluationPoints)) task.evaluationPoints = body.evaluationPoints;
+      if (Array.isArray(body.materialImages)) task.materialImages = body.materialImages;
+      if (body.allowOptimizeTitle !== undefined) task.allowOptimizeTitle = !!body.allowOptimizeTitle;
+      if (body.visibleAfterReview !== undefined) task.visibleAfterReview = !!body.visibleAfterReview;
+      if (body.scoreMin !== undefined) task.scoreMin = body.scoreMin === null ? null : Number(body.scoreMin);
+      if (body.scoreMax !== undefined) task.scoreMax = body.scoreMax === null ? null : Number(body.scoreMax);
       task.updatedAt = now;
       const batch = findBatch(db, task.batchId);
       if (batch) {
         if (body.title !== undefined) batch.title = String(body.title || '') || '未命名作文题';
         if (body.className !== undefined) batch.className = String(body.className || '').trim();
+        if (body.wordLimit !== undefined) batch.wordLimit = String(body.wordLimit || '').trim();
+        if (body.format !== undefined) batch.format = String(body.format || '').trim();
+        if (Array.isArray(body.evaluationPoints)) {
+          batch.points = body.evaluationPoints.map(String).map(function (s) { return s.trim(); }).filter(Boolean);
+        }
       }
       result.task = task;
     } else if (action === 'task.delete') {
@@ -3192,8 +3252,12 @@ async function runWorkspaceAction(body) {
         classId: String(body.classId || ''),
         className: String(body.className || ''),
         grade: String(body.grade || ''),
-        scoreTotal: Number(body.scoreTotal) || 100,
+        scoreTotal: Number(body.scoreTotal) || 25,
+        wordLimit: String(body.wordLimit || ''),
+        prompt: String(body.prompt || ''),
         requirement: String(body.requirement || ''),
+        rubric: String(body.rubric || '苏州中考 25 分制'),
+        evaluationPoints: Array.isArray(body.evaluationPoints) ? body.evaluationPoints : [],
         status: 'draft',
         students: [],
         batchId: '',
@@ -3205,10 +3269,11 @@ async function runWorkspaceAction(body) {
     } else if (action === 'exam.update') {
       const exam = workspace.exams.find(function (e) { return e.id === body.id; });
       if (!exam) throw new Error('考试任务不存在');
-      ['title', 'classId', 'className', 'grade', 'requirement', 'status', 'batchId'].forEach(function (key) {
+      ['title', 'classId', 'className', 'grade', 'wordLimit', 'prompt', 'requirement', 'rubric', 'status', 'batchId'].forEach(function (key) {
         if (body[key] !== undefined) exam[key] = body[key];
       });
       if (body.scoreTotal !== undefined) exam.scoreTotal = Number(body.scoreTotal) || 100;
+      if (Array.isArray(body.evaluationPoints)) exam.evaluationPoints = body.evaluationPoints;
       if (Array.isArray(body.students)) exam.students = body.students;
       exam.updatedAt = now;
       result.exam = exam;
@@ -3221,6 +3286,19 @@ async function runWorkspaceAction(body) {
       if (!exam) throw new Error('考试任务不存在');
       exam.students = parseExamStudents(body.text || '');
       exam.status = exam.students.length ? 'imported' : 'draft';
+      exam.updatedAt = now;
+      result.exam = exam;
+    } else if (action === 'exam.import-file') {
+      const exam = workspace.exams.find(function (e) { return e.id === body.id; });
+      if (!exam) throw new Error('考试任务不存在');
+      const b64 = String(body.dataBase64 || '').replace(/^data:[^,]*,/, '');
+      const buf = Buffer.from(b64, 'base64');
+      if (!buf.length) throw new Error('文件内容是空的');
+      if (buf.length > 5 * 1024 * 1024) throw new Error('导入文件不能超过 5 MB');
+      const text = rosterFileToText(String(body.name || ''), buf);
+      exam.students = parseExamStudents(text);
+      if (!exam.students.length) throw new Error('没有从文件里读到学生名单');
+      exam.status = 'imported';
       exam.updatedAt = now;
       result.exam = exam;
     } else if (action === 'exam.match') {
@@ -3302,7 +3380,10 @@ async function handleApi(req, res, pathname, query) {
       displayClass: batchDisplayClass(b),
       createdAt: b.createdAt,
       count: b.essays.length,
-      done: b.essays.filter((e) => e.status === 'done').length
+      done: b.essays.filter((e) => e.status === 'done').length,
+      reviewed: b.essays.filter((e) => e.reviewed).length,
+      failed: b.essays.filter((e) => e.status === 'error').length,
+      pending: b.essays.filter((e) => e.status === 'pending' || e.status === 'grading').length
     }));
     return sendJson(res, 200, {
       ok: true,
@@ -3451,6 +3532,9 @@ async function handleApi(req, res, pathname, query) {
         id: uid('b_'),
         title: String(body.title || '').trim() || '未命名作文题',
         className: String(body.className || '').trim(),
+        prompt: String(body.prompt || '').trim(),
+        requirement: String(body.requirement || '').trim(),
+        scoreScale: String(body.scoreScale || '').trim(),
         wordLimit: String(body.wordLimit || '').trim(),
         format: String(body.format || '').trim(),
         points: (Array.isArray(body.points) ? body.points : []).map((s) => String(s).trim()).filter(Boolean),
@@ -3477,6 +3561,9 @@ async function handleApi(req, res, pathname, query) {
         // （一个批次里混了几个班的卷子时，批次班级本来就只是个默认值）。
         b.className = String(body.className).trim();
       }
+      if (body.prompt !== undefined) b.prompt = String(body.prompt).trim();
+      if (body.requirement !== undefined) b.requirement = String(body.requirement).trim();
+      if (body.scoreScale !== undefined) b.scoreScale = String(body.scoreScale).trim();
       if (Array.isArray(body.points)) {
         b.points = body.points.map((s) => String(s).trim()).filter(Boolean);
       }
@@ -3527,6 +3614,16 @@ async function handleApi(req, res, pathname, query) {
       const id = uid('e_');
       const file = id + ext;
       await fsp.writeFile(path.join(UPLOAD_DIR, file), Buffer.from(m[2], 'base64'));
+      const pages = [];
+      const extras = Array.isArray(body.extraPages) ? body.extraPages.slice(0, 3) : [];
+      for (let i = 0; i < extras.length; i++) {
+        const pm = /^data:(image\/[a-zA-Z+]+);base64,(.+)$/s.exec(String(extras[i] || ''));
+        if (!pm) continue;
+        const pext = pm[1] === 'image/png' ? '.png' : (pm[1] === 'image/webp' ? '.webp' : '.jpg');
+        const pfile = id + '_p' + (i + 2) + pext;
+        await fsp.writeFile(path.join(UPLOAD_DIR, pfile), Buffer.from(pm[2], 'base64'));
+        pages.push(pfile);
+      }
       // 卷首放大图（前端裁好一起传上来）：小字手写姓名单独认一次，比整页照片认小字准得多。
       // 存成独立文件而不是只留在内存里，是为了教师事后点「识别姓名」时还能用。
       let identityShot = '';
@@ -3548,6 +3645,7 @@ async function handleApi(req, res, pathname, query) {
         id,
         no: maxNo + 1,
         file,
+        pages,
         identityShot,
         mime: m[1],
         originalName: String(body.name || ''),

@@ -20,8 +20,13 @@
 
   const PLATFORM_VIEWS = new Set([
     'home', 'tasks', 'classes', 'questionbank', 'models', 'growth', 'organizations',
-    'exams', 'writingideas', 'help', 'newspaper'
+    'exams', 'writingideas', 'reviews', 'help', 'newspaper'
   ]);
+  const PAGE_TITLES = {
+    workbench: '批改工作台',
+    records: '记录与统计',
+    archive: '学生档案'
+  };
 
   function esc(value) {
     return String(value === undefined || value === null ? '' : value)
@@ -118,6 +123,7 @@
     if (!el) return;
     el.classList.add('on');
     if (view === 'newspaper') document.getElementById('pageTitle').textContent = '班级作文报';
+    else if (PAGE_TITLES[view]) document.getElementById('pageTitle').textContent = PAGE_TITLES[view];
     renderView(view);
   }
 
@@ -223,8 +229,8 @@
     const reviewed = details.reduce((n, b) => n + (b ? b.essays.filter((e) => e.reviewed).length : 0), 0);
     const quick = [
       ['单篇批改作文', 'single'],
-      ['批量批改作文', 'tasks'],
-      ['批改记录', 'workbench'],
+      ['批量批改作文', 'task-create'],
+      ['批改记录', 'reviews'],
       ['写作思路', 'writingideas'],
       ['作文题库', 'questionbank'],
       ['作文范文', 'models']
@@ -268,8 +274,24 @@
 
   async function openBatchInWorkbench(batchId) {
     nav('workbench');
+    const view = document.getElementById('view-workbench');
+    const batchMeta = (P.state && (P.state.batches || []).find(function (item) {
+      return item.id === batchId;
+    })) || {};
+    if (view && !view.querySelector('[data-platform-back-reviews]')) {
+      const bar = document.createElement('div');
+      bar.className = 'platform-drillbar';
+      bar.innerHTML = '<button class="btn sm ghost" data-platform-back-reviews="1">← 返回批改记录</button>' +
+        '<span>当前批次：' + esc(batchMeta.title || '批改任务') + '</span>' +
+        '<button class="btn sm ghost" data-platform-drill="workbench">批改工作台</button>' +
+        '<button class="btn sm ghost" data-platform-drill="records">记录与统计</button>' +
+        '<button class="btn sm ghost" data-platform-drill="archive">学生档案</button>';
+      view.insertBefore(bar, view.firstChild);
+    }
     const select = document.getElementById('batchSelect');
     if (!select) return;
+    const currentLabel = view && view.querySelector('.platform-drillbar > span');
+    if (currentLabel) currentLabel.textContent = '当前批次：' + (batchMeta.title || '批改任务');
     select.value = batchId;
     select.dispatchEvent(new Event('change', { bubbles: true }));
   }
@@ -311,6 +333,12 @@
     if (navEl) {
       const target = navEl.getAttribute('data-platform-nav');
       if (target === 'single') goSingleReview();
+      else if (target === 'task-create') {
+        nav('tasks');
+        setTimeout(function () {
+          if (typeof window.openTaskForm === 'function') window.openTaskForm();
+        }, 80);
+      }
       else nav(target);
       return;
     }
@@ -321,6 +349,18 @@
     }
     if (ev.target.closest('[data-platform-act="new-task"]')) {
       if (typeof window.openTaskForm === 'function') window.openTaskForm();
+      return;
+    }
+    if (ev.target.closest('[data-platform-back-reviews]')) {
+      nav('reviews');
+      return;
+    }
+    const drill = ev.target.closest('[data-platform-drill]');
+    if (drill) {
+      const target = drill.getAttribute('data-platform-drill');
+      if (target === 'records' && typeof renderRecords === 'function') renderRecords();
+      if (target === 'archive' && typeof renderArchive === 'function') renderArchive();
+      showPlatformView(target);
     }
   });
 

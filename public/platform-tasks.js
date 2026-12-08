@@ -14,6 +14,7 @@
     sortKey: 'name',
     sortDir: 'asc'
   };
+  const selectedStudents = new Set();
 
   function pill(text, tone) {
     return '<span class="platform-pill' + (tone ? ' ' + tone : '') + '">' + D.esc(text) + '</span>';
@@ -28,53 +29,111 @@
     return data;
   }
 
-  function taskClassOptions(selected) {
-    return '<option value="">不指定班级</option>' + (P.workspace.classes || []).map((c) =>
+  function taskClassPicker(selected) {
+    const classes = P.workspace.classes || [];
+    let picked = Array.isArray(selected) ? selected.slice() : (selected ? [selected] : []);
+    if (!picked.length && classes[0]) picked = [classes[0].id];
+    return classes.map((c) =>
       '<option value="' + D.esc(c.id) + '" data-name="' + D.esc(c.name) + '"' +
-      (c.id === selected ? ' selected' : '') + '>' + D.esc(c.name) + '</option>').join('');
+      (picked.includes(c.id) ? ' selected' : '') + '>' + D.esc(c.name) +
+      ' · ' + Number(c.studentCount || 0) + ' 人</option>').join('');
   }
 
   function taskFormBody(task, prefill) {
     const t = task || prefill || {};
-    const type = t.type === 'exercise' ? 'exercise' : (t.taskType || 'composition');
+    const type = t.type === 'exercise' ? 'exercise' : 'composition';
+    const polish = (t.polishTypes || [])[0] || '标准润色';
     return '<form class="platform-form" id="taskForm">' +
+      '<div class="platform-form-section"><div class="platform-form-section__title">基本设置</div>' +
       '<div class="platform-form-grid">' +
         '<label>任务类型<select id="tfType">' +
           '<option value="composition"' + (type === 'composition' ? ' selected' : '') + '>作文</option>' +
           '<option value="exercise"' + (type === 'exercise' ? ' selected' : '') + '>小练笔</option>' +
         '</select></label>' +
-        '<label>班级<select id="tfClass">' + taskClassOptions(t.classId) + '</select></label>' +
+        '<label>发布班级<select id="tfClass" multiple size="4">' + taskClassPicker(t.classId || t.classIds) + '</select></label>' +
       '</div>' +
-      '<label>任务标题<input type="text" id="tfTitle" value="' + D.esc(t.title || '') + '" placeholder="请输入任务标题"></label>' +
+      '<label>任务标题<input type="text" id="tfTitle" value="' + D.esc(t.title || '') + '" placeholder="请输入作文题目或任务名称"></label>' +
+      '</div>' +
+      '<div class="platform-form-section" data-task-section="composition"><div class="platform-form-section__title">作文要求</div>' +
       '<div class="platform-form-grid">' +
-        '<label>截止时间<input type="datetime-local" id="tfDue" value="' + D.esc(t.dueAt || '') + '"></label>' +
-        '<label>分制<select id="tfScale">' +
-          ['100分制', '50分制', '25分制'].map((x) => '<option' + (String(t.scoreScale || '100分制') === x ? ' selected' : '') + '>' + x + '</option>').join('') +
+        '<label>作文题型<select id="tfEssayType">' +
+          ['单元作文','命题作文','半命题作文','题目自拟'].map((x) =>
+            '<option' + (String(t.taskType || '命题作文') === x ? ' selected' : '') + '>' + x + '</option>').join('') +
         '</select></label>' +
+        '<label>分制<select id="tfScale">' +
+          ['25分制'].map((x) => '<option' + (String(t.scoreScale || '25分制') === x ? ' selected' : '') + '>' + x + '</option>').join('') +
+        '</select></label>' +
+        '<label>年级<input id="tfGrade" value="' + D.esc(t.grade || '') + '" placeholder="如 九年级"></label>' +
+        '<label>学期<input id="tfTerm" value="' + D.esc(t.term || '') + '" placeholder="如 2026 秋季学期"></label>' +
+        '<label>单元<input id="tfUnit" value="' + D.esc(t.unit || '') + '" placeholder="如 Unit 3"></label>' +
+        '<label>词数要求<input id="tfWord" value="' + D.esc(t.wordLimit || '') + '" placeholder="如 100 词左右"></label>' +
       '</div>' +
       '<label>题目与材料<textarea id="tfPrompt" placeholder="输入作文题、材料或写作任务">' + D.esc(t.prompt || t.material || '') + '</textarea></label>' +
-      '<label>写作要求<textarea id="tfRequirement" placeholder="输入词数、文体、要点等要求">' + D.esc(t.requirement || (Array.isArray(t.points) ? t.points.join('\n') : '')) + '</textarea></label>' +
+      '<label>文体与写作要求<textarea id="tfRequirement" placeholder="输入文体、情境、对象等要求">' + D.esc(t.requirement || '') + '</textarea></label>' +
+      '<label>评价点与写作要点<textarea id="tfPoints" placeholder="每行一个评价点，漏一项可设置降档">' +
+        D.esc((Array.isArray(t.evaluationPoints) ? t.evaluationPoints : (Array.isArray(t.points) ? t.points : [])).join('\n')) +
+      '</textarea></label>' +
       '<div class="platform-form-grid">' +
-        '<label>评分标准<select id="tfRubric"><option>高考体系评分标准</option><option>自定义评分标准</option><option>25分制评分标准</option></select></label>' +
-        '<label>原文润色<select id="tfPolish"><option>不润色</option><option>标准润色</option><option>质朴简约</option><option>文风华丽</option></select></label>' +
+        '<label>来源<select id="tfSource">' +
+          ['教师自拟','原题','自选角度','题库'].map((x) =>
+            '<option' + (String(t.source || '教师自拟') === x ? ' selected' : '') + '>' + x + '</option>').join('') +
+        '</select></label>' +
+        '<label>评分标准<select id="tfRubric">' +
+          ['苏州中考 25 分制','高考体系评分标准','自定义评分标准'].map((x) =>
+            '<option' + (String(t.rubric || '苏州中考 25 分制') === x ? ' selected' : '') + '>' + x + '</option>').join('') +
+        '</select></label>' +
+        '<label>原文润色<select id="tfPolish">' +
+          ['标准润色','质朴简约','文风华丽','不润色'].map((x) =>
+            '<option' + (polish === x ? ' selected' : '') + '>' + x + '</option>').join('') +
+        '</select></label>' +
+        '<label>截止时间<input type="datetime-local" id="tfDue" value="' + D.esc(t.dueAt || '') + '"></label>' +
+        '<label>最低分<input id="tfScoreMin" type="number" value="' + D.esc(t.scoreMin === null || t.scoreMin === undefined ? '' : t.scoreMin) + '" placeholder="可选"></label>' +
+        '<label>最高分<input id="tfScoreMax" type="number" value="' + D.esc(t.scoreMax === null || t.scoreMax === undefined ? '' : t.scoreMax) + '" placeholder="可选"></label>' +
+      '</div>' +
+      '<div class="platform-check-row">' +
+        '<label class="chk"><input id="tfOptimize" type="checkbox"' + (t.allowOptimizeTitle !== false ? ' checked' : '') + '><span>允许修改题目</span></label>' +
+        '<label class="chk"><input id="tfVisible" type="checkbox"' + (t.visibleAfterReview !== false ? ' checked' : '') + '><span>审核后学生可见</span></label>' +
+      '</div>' +
+      '</div>' +
+      '<div class="platform-form-section" data-task-section="exercise"><div class="platform-form-section__title">小练笔内容</div>' +
+        '<label>年级与学期<input id="tfExerciseMeta" value="' + D.esc([t.grade, t.term, t.unit].filter(Boolean).join(' · ')) + '" placeholder="如 九年级 · 秋季 · Unit 3"></label>' +
+        '<label>练笔说明<textarea id="tfExercisePrompt" placeholder="输入小练笔内容与要求">' + D.esc(t.requirement || t.prompt || '') + '</textarea></label>' +
       '</div>' +
       '</form>';
   }
 
   function collectTaskForm() {
     const cls = document.getElementById('tfClass');
+    const selectedClasses = Array.from(cls.selectedOptions).map(function (option) {
+      return { id: option.value, name: option.getAttribute('data-name') || '' };
+    });
+    const type = document.getElementById('tfType').value;
+    const points = document.getElementById('tfPoints').value.split(/\n+/).map((s) => s.trim()).filter(Boolean);
     return {
-      type: document.getElementById('tfType').value,
-      classId: cls.value,
-      className: cls.selectedOptions[0] ? cls.selectedOptions[0].getAttribute('data-name') || '' : '',
+      type: type,
+      taskType: type === 'exercise' ? 'exercise' : document.getElementById('tfEssayType').value,
+      classIds: selectedClasses.map(function (item) { return item.id; }),
+      classes: selectedClasses,
       title: document.getElementById('tfTitle').value.trim(),
       dueAt: document.getElementById('tfDue').value,
       scoreScale: document.getElementById('tfScale').value,
+      scoreMin: document.getElementById('tfScoreMin').value === '' ? null : Number(document.getElementById('tfScoreMin').value),
+      scoreMax: document.getElementById('tfScoreMax').value === '' ? null : Number(document.getElementById('tfScoreMax').value),
+      grade: document.getElementById('tfGrade').value.trim(),
+      term: document.getElementById('tfTerm').value.trim(),
+      unit: document.getElementById('tfUnit').value.trim(),
+      wordLimit: document.getElementById('tfWord').value.trim(),
       prompt: document.getElementById('tfPrompt').value.trim(),
       requirement: document.getElementById('tfRequirement').value.trim(),
-      points: document.getElementById('tfRequirement').value.split(/\n+/).map((s) => s.trim()).filter(Boolean),
+      evaluationPoints: points,
+      points: points,
       rubric: document.getElementById('tfRubric').value,
-      polishTypes: document.getElementById('tfPolish').value === '不润色' ? [] : [document.getElementById('tfPolish').value]
+      source: document.getElementById('tfSource').value,
+      polishTypes: document.getElementById('tfPolish').value === '不润色' ? [] : [document.getElementById('tfPolish').value],
+      allowOptimizeTitle: document.getElementById('tfOptimize').checked,
+      visibleAfterReview: document.getElementById('tfVisible').checked,
+      exerciseMeta: document.getElementById('tfExerciseMeta').value.trim(),
+      exercisePrompt: document.getElementById('tfExercisePrompt').value.trim()
     };
   }
 
@@ -89,13 +148,60 @@
     D.platformModal(editing ? '编辑任务' : '新建任务', taskFormBody(task, prefill),
       '<button class="btn" id="tfSave">' + (editing ? '保存修改' : '创建任务') + '</button>' +
       '<button class="btn ghost" data-platform-close="modal">取消</button>', 'wide');
+    const toggleTaskSections = function () {
+      const type = document.getElementById('tfType').value;
+      document.querySelectorAll('[data-task-section]').forEach(function (section) {
+        section.hidden = section.getAttribute('data-task-section') !== type;
+      });
+    };
+    document.getElementById('tfType').addEventListener('change', toggleTaskSections);
+    toggleTaskSections();
+    if (editing) {
+      const classSelect = document.getElementById('tfClass');
+      classSelect.multiple = false;
+      classSelect.size = 1;
+      Array.from(classSelect.options).forEach(function (option) {
+        option.selected = option.value === task.classId;
+      });
+    }
     document.getElementById('tfSave').addEventListener('click', async function () {
       const payload = collectTaskForm();
       if (!payload.title) { alert('请输入任务标题'); return; }
+      if (!editing && !payload.classIds.length) { alert('请至少选择一个发布班级'); return; }
       this.disabled = true;
       try {
-        if (editing) await action('task.update', Object.assign({ id: task.id }, payload));
-        else await action('task.create', payload);
+        if (editing) {
+          const item = payload.classes[0] || {};
+          await action('task.update', Object.assign({}, payload, {
+            id: task.id,
+            classId: item.id || task.classId,
+            className: item.name || task.className
+          }));
+        } else if (payload.type === 'exercise') {
+          for (const cls of payload.classes) {
+            await action('task.create', {
+              type: 'exercise',
+              taskType: 'exercise',
+              classId: cls.id,
+              className: cls.name,
+              title: payload.title,
+              dueAt: payload.dueAt,
+              scoreScale: '练习',
+              rubric: '小练笔评价',
+              grade: payload.exerciseMeta,
+              prompt: payload.exercisePrompt,
+              requirement: payload.exercisePrompt,
+              points: []
+            });
+          }
+        } else {
+          for (const cls of payload.classes) {
+            await action('task.create', Object.assign({}, payload, {
+              classId: cls.id,
+              className: cls.name
+            }));
+          }
+        }
         D.closePlatformModal();
         await D.reload();
         renderTasks();
@@ -115,27 +221,39 @@
     return '<div class="platform-row" data-task-id="' + D.esc(task.id) + '">' +
       '<div class="platform-row__main"><b>' + D.esc(task.title) + '</b>' +
         '<span>' + D.esc(task.className || '未指定班级') + ' · ' +
-        D.esc(task.scoreScale || '100分制') + ' · ' + D.fmtDate(task.createdAt) + '</span></div>' +
+        D.esc(task.type === 'exercise' ? '小练笔' : (task.taskType || '作文')) + ' · ' +
+        D.esc(task.scoreScale || (task.type === 'exercise' ? '练习' : '25分制')) + ' · ' +
+        (task.dueAt ? '截止 ' + D.fmtDateTime(task.dueAt) : D.fmtDate(task.createdAt)) + '</span></div>' +
       pill(status[0], status[1]) +
-      pill((task.submissionCount || 0) + ' 篇', '') +
+      pill('提交 ' + (task.submissionCount || 0), '') +
+      pill('复核 ' + (task.reviewedCount || 0), 'ok') +
       '<button class="btn sm ghost" data-task-act="detail">详情</button>' +
-      '<button class="btn sm" data-task-act="batch">批改</button>' +
+      '<button class="btn sm" data-task-act="batch">进入批改</button>' +
       '</div>';
   }
 
   async function renderTasks() {
     const root = document.getElementById('view-tasks');
     await D.loadAll();
-    const tasks = (P.workspace.tasks || []).filter((t) =>
+    const allTasks = P.workspace.tasks || [];
+    const tasks = allTasks.filter((t) =>
       (P.taskTab === 'exercise' ? t.type === 'exercise' : t.type !== 'exercise') &&
       (!P.taskClassFilter || t.className === P.taskClassFilter));
+    const compositionCount = allTasks.filter(function (t) { return t.type !== 'exercise'; }).length;
+    const exerciseCount = allTasks.filter(function (t) { return t.type === 'exercise'; }).length;
+    const submissionCount = allTasks.reduce(function (n, t) { return n + Number(t.submissionCount || 0); }, 0);
+    const reviewedCount = allTasks.reduce(function (n, t) { return n + Number(t.reviewedCount || 0); }, 0);
     root.innerHTML = '<div class="platform-page">' +
       D.pageHead('作业', '<button class="btn" id="taskCreate">＋ ' + (P.taskTab === 'exercise' ? '布置小练笔' : '布置作文') + '</button>') +
-      '<div class="platform-tabs"><button data-task-tab="composition" class="' + (P.taskTab === 'composition' ? 'on' : '') + '">作文</button>' +
-        '<button data-task-tab="exercise" class="' + (P.taskTab === 'exercise' ? 'on' : '') + '">小练笔</button>' +
+      '<section class="platform-metrics platform-metrics--four">' +
+        D.stat('作文任务', compositionCount) + D.stat('小练笔', exerciseCount) +
+        D.stat('累计提交', submissionCount) + D.stat('已复核', reviewedCount) +
+      '</section>' +
+      '<div class="platform-tabs"><button data-task-tab="composition" class="' + (P.taskTab === 'composition' ? 'on' : '') + '">作文 <i>' + compositionCount + '</i></button>' +
+        '<button data-task-tab="exercise" class="' + (P.taskTab === 'exercise' ? 'on' : '') + '">小练笔 <i>' + exerciseCount + '</i></button>' +
         (P.taskClassFilter ? '<button data-clear-task-class="1">班级：' + D.esc(P.taskClassFilter) + ' ×</button>' : '') + '</div>' +
       '<section class="platform-panel"><div class="platform-list">' +
-        (tasks.length ? tasks.map(renderTaskRow).join('') : D.esc('暂无任务')) +
+        (tasks.length ? tasks.map(renderTaskRow).join('') : D.empty('暂无任务，点击右上角开始布置')) +
       '</section></div>';
     document.getElementById('taskCreate').addEventListener('click', function () {
       openTaskForm(null, { type: P.taskTab === 'exercise' ? 'exercise' : 'composition' });
@@ -167,14 +285,33 @@
     const reviewed = batch ? batch.essays.filter((e) => e.reviewed).length : 0;
     const body = '<div class="platform-detail-list">' +
       '<div><span>班级</span><b>' + D.esc(task.className || '—') + '</b></div>' +
-      '<div><span>分制</span><b>' + D.esc(task.scoreScale || '—') + '</b></div>' +
+      '<div><span>类型 / 分制</span><b>' + D.esc(
+        (task.type === 'exercise' ? '小练笔' : (task.taskType || '作文')) + ' · ' +
+        (task.scoreScale || (task.type === 'exercise' ? '练习' : '25分制'))
+      ) + '</b></div>' +
       '<div><span>提交</span><b>' + workCount + '</b></div>' +
       '<div><span>复核</span><b>' + reviewed + '</b></div>' +
+      '<div><span>截止时间</span><b>' + D.esc(task.dueAt ? D.fmtDateTime(task.dueAt) : '未设置') + '</b></div>' +
+      '<div><span>题目可见</span><b>' + D.esc(task.visibleAfterReview === false ? '审核后可见' : '发布后可见') + '</b></div>' +
+      '<div><span>分数区间</span><b>' + D.esc(
+        task.scoreMin === null || task.scoreMin === undefined || task.scoreMax === null || task.scoreMax === undefined
+          ? '按评分体系'
+          : task.scoreMin + '–' + task.scoreMax
+      ) + '</b></div>' +
       '</div>' +
       '<div class="platform-section"><h4>题目与材料</h4><div class="ta">' + D.esc(task.prompt || '暂无') + '</div></div>' +
-      '<div class="platform-section"><h4>写作要求</h4><div class="ta">' + D.esc(task.requirement || '暂无') + '</div></div>';
+      '<div class="platform-section"><h4>写作要求</h4><div class="ta">' + D.esc(task.requirement || '暂无') + '</div></div>' +
+      '<div class="platform-section"><h4>评价点与写作要点</h4><div class="ta">' +
+        D.esc(((task.evaluationPoints || []).length ? task.evaluationPoints : (task.points || [])).join('\n') || '暂无') + '</div></div>' +
+      '<div class="platform-detail-list">' +
+        '<div><span>评分体系</span><b>' + D.esc(task.rubric || '苏州中考 25 分制') + '</b></div>' +
+        '<div><span>原文润色</span><b>' + D.esc((task.polishTypes || []).join(' / ') || '不润色') + '</b></div>' +
+        '<div><span>题目来源</span><b>' + D.esc(task.source || '教师自拟') + '</b></div>' +
+        '<div><span>题目修改</span><b>' + D.esc(task.allowOptimizeTitle === false ? '不允许' : '允许') + '</b></div>' +
+      '</div>';
     D.platformDrawer(task.title, body,
       '<button class="btn" data-task-drawer="ai-upload">AI 批量提交</button>' +
+      '<button class="btn ghost" data-task-drawer="barcode-upload">学号条码上传</button>' +
       '<button class="btn ghost" data-task-drawer="manual-upload">按学生上传</button>' +
       '<button class="btn ghost" data-task-drawer="camera-upload">高拍仪采集</button>' +
       '<button class="btn ghost" data-task-drawer="second">二稿提交</button>' +
@@ -442,11 +579,12 @@
             sortHeader(classGrid, 'class', 'grade', '年级') +
             sortHeader(classGrid, 'class', 'classNo', '班号') +
             sortHeader(classGrid, 'class', 'studentCount', '学生') +
+            '<th>作业</th>' +
             '<th>操作</th></tr><tr class="grid-filter-row">' +
             filterInput('class', 'name', classGrid.filters.name, '筛选班级') +
             filterInput('class', 'grade', classGrid.filters.grade, '筛选年级') +
             filterInput('class', 'classNo', classGrid.filters.classNo, '筛选班号') +
-            '<th></th><th></th></tr></thead><tbody>' +
+            '<th></th><th></th><th></th></tr></thead><tbody>' +
             (visibleClasses.map((item) => '<tr data-class-id="' + D.esc(item.id) + '"' +
               (item.id === P.activeClassId ? ' class="is-active"' : '') + '>' +
               '<td><input class="rin" data-class-field="name" data-class-id="' + D.esc(item.id) +
@@ -457,33 +595,41 @@
                 '" value="' + D.esc(item.classNo || '') + '" placeholder="班号"></td>' +
               '<td><b class="platform-count">' + (item.studentCount || 0) + '</b>' +
                 (item.derived ? '<span class="platform-derived">档案</span>' : '') + '</td>' +
+              '<td><span class="platform-pill">作文 ' + Number(item.taskCount || 0) +
+                ' · 小练笔 ' + Number(item.exerciseCount || 0) + '</span></td>' +
               '<td><div class="platform-inline-actions">' +
                 '<button class="btn sm ghost" data-class-action="tasks" data-class-id="' + D.esc(item.id) + '">作业</button>' +
                 '<button class="btn sm ghost" data-class-action="models" data-class-id="' + D.esc(item.id) + '">范文</button>' +
                 '<button class="btn sm ghost danger" data-class-action="delete" data-class-id="' + D.esc(item.id) + '">删除</button>' +
               '</div></td></tr>').join('') ||
-              '<tr><td colspan="5">' + D.empty('没有匹配班级') + '</td></tr>') +
+              '<tr><td colspan="6">' + D.empty('没有匹配班级') + '</td></tr>') +
             '</tbody></table></div></section>' +
         '<section class="platform-panel"><div class="platform-panel__head"><b>' + D.esc(cls ? cls.name : '班级详情') + '</b><span class="sp"></span>' +
           (cls ? '<button class="btn sm" data-class-act="add-students">＋ 学生</button>' +
             '<button class="btn sm ghost" data-class-act="import-file">导入 Excel</button>' +
-            '<button class="btn sm ghost" data-class-act="template">下载模板</button>' : '') +
+            '<button class="btn sm ghost" data-class-act="template">下载模板</button>' +
+            '<button class="btn sm ghost" data-class-act="barcode">生成条码</button>' +
+            '<button class="btn sm danger" id="studentsDeleteSelected" disabled>删除选中 <span>0</span></button>' : '') +
           '</div><div class="platform-panel__body">' +
           (cls ? '<div class="tbl-wrap"><table id="platformStudentTable" class="platform-edit-table"><thead><tr>' +
+              '<th style="width:30px"><input type="checkbox" id="studentCheckAll" aria-label="全选学生"></th>' +
               sortHeader(studentGrid, 'student', 'seatNo', '学号') +
               sortHeader(studentGrid, 'student', 'name', '姓名') +
               sortHeader(studentGrid, 'student', 'className', '班级') +
               '<th>操作</th></tr><tr class="grid-filter-row">' +
+              '<th></th>' +
               filterInput('student', 'seatNo', studentGrid.filters.seatNo, '筛选学号') +
               filterInput('student', 'name', studentGrid.filters.name, '筛选姓名') +
               filterInput('student', 'className', studentGrid.filters.className, '筛选班级') +
               '<th></th></tr></thead><tbody>' +
               (students.map((s) => '<tr data-student-id="' + D.esc(s.id) + '">' +
+                '<td><input type="checkbox" class="student-check" data-student-check="' + D.esc(s.id) + '"' +
+                  (selectedStudents.has(s.id) ? ' checked' : '') + '></td>' +
                 '<td><input class="rin" data-student-field="seatNo" data-student-id="' + D.esc(s.id) + '" value="' + D.esc(s.seatNo || '') + '" placeholder="学号"></td>' +
                 '<td><input class="rin" data-student-field="name" data-student-id="' + D.esc(s.id) + '" value="' + D.esc(s.name || '') + '"></td>' +
                 '<td><input class="rin" data-student-field="className" data-student-id="' + D.esc(s.id) + '" value="' + D.esc(s.className || '') + '"></td>' +
                 '<td><button class="btn sm ghost" data-student-delete="' + D.esc(s.id) + '">删除</button></td></tr>').join('') ||
-                '<tr><td colspan="4">' + D.empty('没有匹配学生') + '</td></tr>') +
+                '<tr><td colspan="5">' + D.empty('没有匹配学生') + '</td></tr>') +
             '</tbody></table></div>' : D.empty('请选择班级')) +
           '</div></section>' +
       '</div></div>';
@@ -530,13 +676,52 @@
       renderClasses().then(function () { restoreFilterFocus('student', key); });
     }));
     root.querySelectorAll('[data-student-delete]').forEach((b) => b.addEventListener('click', async function () {
-      if (!confirm('删除该学生档案？此操作不会删除已有作文。')) return;
+      if (!confirm('删除该学生档案及其名下作文？此操作不可恢复。')) return;
       try {
         await D.api('/api/student/delete', { id: b.getAttribute('data-student-delete') });
         await D.reload();
         renderClasses();
       } catch (err) { alert(err.message); }
     }));
+    root.querySelectorAll('[data-student-check]').forEach(function (checkbox) {
+      checkbox.addEventListener('change', function () {
+        if (checkbox.checked) selectedStudents.add(checkbox.getAttribute('data-student-check'));
+        else selectedStudents.delete(checkbox.getAttribute('data-student-check'));
+        updateStudentSelection(students);
+      });
+    });
+    const checkAll = document.getElementById('studentCheckAll');
+    if (checkAll) {
+      checkAll.checked = students.length > 0 && students.every(function (student) {
+        return selectedStudents.has(student.id);
+      });
+      checkAll.addEventListener('change', function () {
+        students.forEach(function (student) {
+          if (checkAll.checked) selectedStudents.add(student.id);
+          else selectedStudents.delete(student.id);
+        });
+        renderClasses();
+      });
+    }
+    const deleteSelected = document.getElementById('studentsDeleteSelected');
+    if (deleteSelected) {
+      deleteSelected.addEventListener('click', async function () {
+        const ids = students.map(function (student) { return student.id; }).filter(function (id) {
+          return selectedStudents.has(id);
+        });
+        if (!ids.length) return;
+        if (!confirm('删除选中的 ' + ids.length + ' 名学生及其名下作文？此操作不可恢复。')) return;
+        this.disabled = true;
+        try {
+          await D.api('/api/student/delete', { ids: ids });
+          ids.forEach(function (id) { selectedStudents.delete(id); });
+          await D.reload();
+          renderClasses();
+        } catch (err) { alert(err.message); }
+        finally { this.disabled = false; }
+      });
+    }
+    updateStudentSelection(students);
     root.querySelectorAll('[data-class-action]').forEach((b) => b.addEventListener('click', function () {
       const target = classes.find((item) => item.id === b.getAttribute('data-class-id'));
       if (!target) return;
@@ -550,6 +735,7 @@
       const act = b.getAttribute('data-class-act');
       if (act === 'add-students' && cls) openStudentImport(cls);
       else if (act === 'import-file' && cls) chooseStudentFile(cls);
+      else if (act === 'barcode' && cls) openBarcodeModal(cls, D.studentsForClass(cls.name));
       else if (act === 'template' && cls) {
         window.location.href = '/api/student/template.xlsx?className=' + encodeURIComponent(cls.name);
       }
@@ -557,6 +743,26 @@
     document.getElementById('classCreate').addEventListener('click', () => openClassForm());
   }
   window.renderPlatformClasses = renderClasses;
+
+  function updateStudentSelection(students) {
+    const ids = new Set((students || []).map(function (student) { return student.id; }));
+    Array.from(selectedStudents).forEach(function (id) {
+      if (!ids.has(id)) selectedStudents.delete(id);
+    });
+    const button = document.getElementById('studentsDeleteSelected');
+    if (button) {
+      const count = Array.from(ids).filter(function (id) { return selectedStudents.has(id); }).length;
+      button.disabled = count === 0;
+      const label = button.querySelector('span');
+      if (label) label.textContent = String(count);
+    }
+    const checkAll = document.getElementById('studentCheckAll');
+    if (checkAll) {
+      checkAll.checked = ids.size > 0 && Array.from(ids).every(function (id) {
+        return selectedStudents.has(id);
+      });
+    }
+  }
 
   async function saveStudentRow(id) {
     const current = ((P.archive && P.archive.students) || []).find(function (student) { return student.id === id; });
@@ -601,11 +807,24 @@
     const editing = !!cls && !cls.derived;
     D.platformModal(editing ? '编辑班级' : '创建班级',
       '<form class="platform-form" id="classForm">' +
-        '<label>班级名称<input id="cfName" type="text" value="' + D.esc(cls ? cls.name : '') + '"></label>' +
         '<div class="platform-form-grid"><label>年级<input id="cfGrade" type="text" value="' + D.esc(cls ? cls.grade : '') + '" placeholder="如 九年级"></label>' +
         '<label>班号<input id="cfNo" type="text" value="' + D.esc(cls ? cls.classNo : '') + '" placeholder="如 2"></label></div>' +
+        '<label>班级名称<input id="cfName" type="text" value="' + D.esc(cls ? cls.name : '') + '" placeholder="填写年级和班号后自动生成，也可修改"></label>' +
       '</form>',
       '<button class="btn" id="cfSave">' + (editing ? '保存' : '创建') + '</button><button class="btn ghost" data-platform-close="modal">取消</button>');
+    const autoClassName = function () {
+      const name = document.getElementById('cfName');
+      if (editing || name.dataset.touched === '1') return;
+      const grade = document.getElementById('cfGrade').value.trim();
+      const classNo = document.getElementById('cfNo').value.trim();
+      if (!grade || !classNo) return;
+      name.value = grade.replace(/年级$/, '') + '(' + classNo + ')班';
+    };
+    document.getElementById('cfName').addEventListener('input', function () {
+      this.dataset.touched = '1';
+    });
+    document.getElementById('cfGrade').addEventListener('input', autoClassName);
+    document.getElementById('cfNo').addEventListener('input', autoClassName);
     document.getElementById('cfSave').addEventListener('click', async function () {
       const payload = {
         id: cls ? cls.id : undefined,
@@ -668,6 +887,10 @@
     input.onchange = async function () {
       const file = input.files && input.files[0];
       if (!file) return;
+      if (file.size > 5 * 1024 * 1024) {
+        alert('导入文件不能超过 5 MB。');
+        return;
+      }
       if (/\.xls$/i.test(file.name)) {
         alert('旧版 .xls 请先用 Excel 或 WPS 另存为 .xlsx，再重新导入。');
         return;
@@ -721,6 +944,12 @@
     const pages = 1;
     const invalid = students.filter((s) => !s.stu_id && !s.seatNo);
     const valid = students.filter((s) => s.stu_id || s.seatNo);
+    const seatCounts = {};
+    valid.forEach(function (student) {
+      const seat = String(student.seatNo || student.stu_id || '').trim();
+      if (seat) seatCounts[seat] = (seatCounts[seat] || 0) + 1;
+    });
+    const duplicateSeats = Object.keys(seatCounts).filter(function (seat) { return seatCounts[seat] > 1; });
     let preview = '';
     if (window.DianmoBarcode && window.DianmoBarcode.available) {
       const rows = [];
@@ -738,8 +967,10 @@
     D.platformModal('下载学生条码',
       '<div class="platform-form"><label>每人页数<select id="barcodePages"><option>1 页</option><option>2 页</option><option>3 页</option><option>4 页</option><option>5 页</option></select></label></div>' +
       (invalid.length ? '<div class="note">' + invalid.length + ' 名学生未填写学号，无法生成条码。</div>' : '') +
+      (duplicateSeats.length ? '<div class="err">学号重复：' + D.esc(duplicateSeats.join('、')) +
+        '。重复条码会把不同学生的作文归到同一人，请先修正学号。</div>' : '') +
       '<div class="platform-barcode-grid">' + (preview || D.empty('没有可生成条码的学生')) + '</div>',
-      '<button class="btn" id="barcodePrint" ' + (!valid.length ? 'disabled' : '') + '>打印 / 保存 PDF</button>' +
+      '<button class="btn" id="barcodePrint" ' + (!valid.length || duplicateSeats.length ? 'disabled' : '') + '>打印 / 保存 PDF</button>' +
       '<button class="btn ghost" data-platform-close="modal">取消</button>');
     const printBtn = document.getElementById('barcodePrint');
     if (printBtn && valid.length) {

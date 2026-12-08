@@ -1167,6 +1167,7 @@ function wbDetailRow(e) {
       '<button class="btn ghost" data-act="restore" data-id="' + e.id + '">撤回为 AI 原评</button>';
   } else {
     if (e.status === 'done') btns += '<button class="btn" data-act="review" data-id="' + e.id + '">教师复核 / 修改</button>';
+    if (e.status === 'done') btns += '<button class="btn ghost" data-platform-lecture="' + e.id + '">讲评模式</button>';
     btns += '<button class="btn ' + (e.status === 'done' ? 'ghost' : 'orange') + '" data-act="one" data-id="' + e.id + '">' +
       (e.status === 'done' ? '重新批改' : '立即批改') + '</button>';
     btns += '<button class="btn ghost" data-act="scanid" data-id="' + e.id + '">识别姓名</button>';
