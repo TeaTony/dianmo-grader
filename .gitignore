@@ -17,6 +17,7 @@ __MACOSX/
 ._*
 Thumbs.db
 desktop.ini
+.mimosa/
 
 # 日志与临时文件
 *.log

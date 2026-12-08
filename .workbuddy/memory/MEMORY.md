@@ -1,5 +1,10 @@
 # 项目长期记忆 · 点墨作文批改平台
 
+## 2026-12-08 交接
+
+- 全部项目对话、当前进度、未闭环事项和 zcode 接手步骤见 `ZCODE_HANDOFF_20261208.md`。
+- 小程序详情页批注与 AI 评语已有本地提交 `881c172`，但上传阶段中断；继续前先核对云托管版本与 `uploadInfo`。
+
 ## 代码线
 
 - **2.0 平台线**：主工作区 `/Users/tony/Documents/ChatGPT/作文批改平台`，分支 `codex/dianmo-platform-completion`。多账户、青笺界面、`platform-server.js` + `platform-db.js` + 教师工作进程 `server.js`。
