@@ -121,7 +121,10 @@ Page({
 
   syncEssayEditor() {
     if (!this.editorContext || !this.data.annotatedHtml) return;
-    this.editorContext.setContents({ html: this.data.annotatedHtml });
+    this.editorContext.setContents({
+      html: this.data.annotatedHtml,
+      success: () => this.editorContext.scrollTop({ scrollTop: 0 })
+    });
   },
 
   onEssayInput(event) {
