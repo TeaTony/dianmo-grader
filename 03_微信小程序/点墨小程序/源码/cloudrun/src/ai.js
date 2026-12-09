@@ -3,6 +3,8 @@
 const { RUBRIC, OUTPUT_CONTRACT, QUESTION_PROMPT } = require('./rubric');
 const { extractJson, normalizeResult, isValidGrading } = require('./result');
 const { cleanText, stringArray } = require('./util');
+const { analyzeLines, boxAt } = require('./lines');
+const { decodeImage, encodeJpeg, renderLineTags, upscale } = require('./image');
 
 const COMMENT_EDIT_PROMPT = `你是拥有 15 年苏州高新区初三英语教学及中考阅卷经验的教师。教师会根据一篇作文的批改结果写一句简短评语，请把这句话扩写成可以直接发给学生的完整评语。
 
@@ -40,6 +42,28 @@ const LOCATE_PROMPT = `你是作文批改的标注助手。给你一张学生手
 
 只输出 JSON，不要解释：
 {"items":[{"i":0,"y":0.27,"h":0.025,"quote":"some advise about how","qx":0.103,"qw":0.285,"found":true},{"i":1,"found":false}]}`;
+
+/* 按行号定位的提示词。实测模型对整张图目测 y 值会系统性偏低一到两行（一行字只占图高 3%，
+   这个精度给不了），所以改成：每一行的位置由程序从像素里量出来，在图左边的白边上标好行号；
+   模型只做它擅长的事——读行号、抄文字。框的横坐标由服务端按「错误前后的文字长度」在行内换算。 */
+const LOCATE_LINE_PROMPT = `你是作文批改的标注助手。给你一张学生手写作文的图片和一份错误清单。图片左侧有一条白色窄边，上面有一列红色数字。每一行手写字的下方都有一条红线，红线从左侧的行号一直画到这一行的行尾：红线贴着哪一行字，哪个数字就是这一行的行号。
+
+请为清单里每一条错误找到它所在的行，输出：
+- i：清单编号（从 0 开始）
+- line：错误所在的行号，就是这一行红线左端连着的那个红色数字
+- text：这一行从头到尾的全部手写文字，逐字照抄，看不清的词按发音猜，不要省略
+- before：这一行上排在错误片段前面的文字，逐字照抄；错误就在行首时为空字符串
+- match：错误片段在这一行上的实际写法，逐字照抄手写原文（不是改后的写法）
+- found：整张图上都找不到这条错误、或字迹看不清时为 false，其余为 true
+
+要求：
+- 只看学生手写内容，忽略印刷体、横线、方框、红色数字和红线。
+- before 加 match 必须是 text 里连续的一段，顺序和拼写都要对得上。
+- 错误跨了两行时，选包含错误文字较多的那一行，match 只写这一行上的部分。
+- 不要输出任何坐标，只输出行号和文字。
+
+只输出 JSON，不要解释：
+{"items":[{"i":0,"line":3,"text":"I want to have a Chiese Festival Fair","before":"I want to have a","match":"Chiese","found":true},{"i":1,"found":false}]}`;
 
 function config() {
   return {
@@ -320,6 +344,15 @@ function round4(value) {
   return Math.round(value * 10000) / 10000;
 }
 
+function buildLineLocateUserText(errors) {
+  const listText = errors.map((error, index) => {
+    const fix = String(error.fix || '').trim() || '（删除）';
+    return `${index + 1}. 原文：${error.text || ''} ｜ 应改为：${fix} ｜ 类型：${error.type || ''}`;
+  }).join('\n');
+  return `错误清单（共 ${errors.length} 条，编号从 1 开始。「原文」是批改时认出的手写片段，可能和图上的实际写法有出入，以图上为准）：\n${listText}\n\n` +
+    '行号以图片左侧的红色数字为准。返回的 i 用从 0 开始的编号（上面第 1 条对应 i=0）。';
+}
+
 function mockLocatedItems(errors) {
   // mock 直接造「模型应答」：每条错误自带 y/h 与引用片段，走同一套换算逻辑
   return {
@@ -410,6 +443,68 @@ function normalizeLocatedItems(raw, errors) {
   return { items, locatedCount, missedCount: items.length - locatedCount };
 }
 
+/* 按行号定位：每一行的位置由程序从像素里量出来，模型只回答行号和抄文字。 */
+async function locateByLines(image, list) {
+  const decoded = decodeImage(image.buffer);
+  if (!decoded) return null;
+  const geometry = analyzeLines(decoded);
+  if (geometry.lines.length < 2) return null;
+  const tagged = renderLineTags(decoded, geometry);
+  if (!tagged) return null;
+  // 行号和小字在放大后更好认；只放大不缩小
+  const enlarged = upscale(tagged, tagged.width < 1100 ? 1.6 : 1);
+  const payload = { buffer: encodeJpeg(enlarged, 88), mime: 'image/jpeg' };
+
+  const first = await askJson(
+    LOCATE_LINE_PROMPT,
+    buildLineLocateUserText(list),
+    payload,
+    (value) => !!(value && Array.isArray(value.items))
+  );
+  const located = mapLineItems(first, list, geometry);
+  if (!located.missedCount) return located;
+
+  // 有没找到的：只把这几条再问一次，模型看同一张图第二遍常常能读出来
+  const missedIndexes = located.items.filter((item) => !item.found).map((item) => item.i);
+  try {
+    const retryList = missedIndexes.map((index) => list[index]);
+    const second = await askJson(
+      LOCATE_LINE_PROMPT,
+      buildLineLocateUserText(retryList) + '\n\n下面这些条目第一次没找到，请再仔细看一遍图片左侧的红色行号。',
+      payload,
+      (value) => !!(value && Array.isArray(value.items))
+    );
+    // 重试返回的 i 是重试清单里的序号，换回原编号
+    const remapped = (Array.isArray(second.items) ? second.items : []).map((item) => (
+      item && Number.isInteger(Number(item.i)) && missedIndexes[Number(item.i)] !== undefined
+        ? Object.assign({}, item, { i: missedIndexes[Number(item.i)] })
+        : null
+    )).filter(Boolean);
+    const retried = mapLineItems({ items: remapped }, list, geometry);
+    retried.items.forEach((item) => {
+      if (item.found && !located.items[item.i].found) {
+        located.items[item.i] = item;
+        located.locatedCount += 1;
+        located.missedCount -= 1;
+      }
+    });
+  } catch (_) {
+    // 重试失败就保留第一次的结果
+  }
+  return located;
+}
+
+/* 原来的整图目测坐标办法，留作兜底。 */
+async function locateByEstimate(image, list) {
+  const parsed = await askJson(
+    LOCATE_PROMPT,
+    buildLocateUserText(list),
+    image,
+    (value) => !!(value && Array.isArray(value.items))
+  );
+  return normalizeLocatedItems(parsed, list);
+}
+
 async function locateAnnotations(errors, imageUrl) {
   const list = Array.isArray(errors) ? errors.filter((error) => error && error.text) : [];
   if (!list.length) throw new Error('这篇还没有逐句纠错，先完成批改再定位');
@@ -418,13 +513,236 @@ async function locateAnnotations(errors, imageUrl) {
   }
   if (!imageUrl) throw new Error('缺少作文图片地址，请重新进入详情页后重试');
   const image = await fetchImage(imageUrl);
-  const parsed = await askJson(
-    LOCATE_PROMPT,
-    buildLocateUserText(list),
-    image,
-    (value) => !!(value && Array.isArray(value.items))
-  );
-  return normalizeLocatedItems(parsed, list);
+  // 先按行号定位。图片解不开、找不到文字行、模型没按行号回答，都退回整图目测坐标
+  let lineError = null;
+  try {
+    const byLines = await locateByLines(image, list);
+    if (byLines) return byLines;
+  } catch (error) {
+    lineError = error;
+  }
+  try {
+    return await locateByEstimate(image, list);
+  } catch (error) {
+    throw lineError || error;
+  }
+}
+
+/* ---------- 行内横向位置：模糊匹配 + 按字符宽度累计 ---------- */
+
+// 手写不是等宽字体：i、l、t 这类窄字母和 m、w 这类宽字母差好几倍，按宽度加权比按个数准
+const NARROW_CHARS = 'iljtfrI!.,:;|\'`-';
+const WIDE_CHARS = 'mwMW';
+
+// 匹配分级。手写转录和人眼读出来的片段常差一两个字母，位置还能用；差太多就只标整行，不硬猜
+const SPAN_SCORE = 0.6;
+const LINE_SCORE = 0.32;
+
+function charWeight(ch) {
+  if (ch === ' ') return 0.5;
+  if (WIDE_CHARS.includes(ch)) return 1.7;
+  if (NARROW_CHARS.includes(ch)) return 0.5;
+  if (ch >= 'A' && ch <= 'Z') return 1.2;
+  return 1;
+}
+
+function normalizeForMatch(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9' ]/g, '').replace(/ +/g, ' ').trim();
+}
+
+function weightSum(text) {
+  let sum = 0;
+  for (let index = 0; index < text.length; index += 1) sum += charWeight(text[index]);
+  return sum;
+}
+
+/* 编辑距离相似度，0—1。短串直接算，够用。 */
+function similarity(a, b) {
+  const left = String(a || '');
+  const right = String(b || '');
+  if (!left || !right) return 0;
+  if (left === right) return 1;
+  const rows = left.length + 1;
+  const cols = right.length + 1;
+  let previous = new Array(cols);
+  let current = new Array(cols);
+  for (let column = 0; column < cols; column += 1) previous[column] = column;
+  for (let row = 1; row < rows; row += 1) {
+    current[0] = row;
+    for (let column = 1; column < cols; column += 1) {
+      const cost = left[row - 1] === right[column - 1] ? 0 : 1;
+      current[column] = Math.min(current[column - 1] + 1, previous[column] + 1, previous[column - 1] + cost);
+    }
+    const swap = previous;
+    previous = current;
+    current = swap;
+  }
+  return 1 - previous[cols - 1] / Math.max(left.length, right.length);
+}
+
+/* 在一行文字里找错误片段：先精确找，找不到按窗口滑一遍打相似度分，取最高的一段。
+   返回 { start, length, score }，start/length 都是按字符宽度加权的。 */
+function findSpan(text, before, match) {
+  if (!text || !match) return null;
+  const exact = [];
+  if (before) exact.push(`${before} ${match}`, before + match);
+  exact.push(match);
+  for (let index = 0; index < exact.length; index += 1) {
+    const at = text.indexOf(exact[index]);
+    if (at >= 0) {
+      const from = index === exact.length - 1 ? at : at + (exact[index].length - match.length);
+      return { start: weightSum(text.slice(0, from)), length: weightSum(match), score: 1 };
+    }
+  }
+  // 模糊：窗口长度在错误片段长度上下浮动，找最像的一段
+  let best = null;
+  const minWindow = Math.max(2, Math.round(match.length * 0.7));
+  const maxWindow = Math.min(text.length, Math.round(match.length * 1.4) + 1);
+  for (let from = 0; from < text.length; from += 1) {
+    for (let size = minWindow; size <= maxWindow && from + size <= text.length; size += 1) {
+      const window = text.slice(from, from + size);
+      const score = similarity(window, match);
+      if (!best || score > best.score) best = { from, size, score };
+    }
+  }
+  if (!best || best.score < LINE_SCORE) return null;
+  return { start: weightSum(text.slice(0, best.from)), length: weightSum(text.slice(best.from, best.from + best.size)), score: best.score };
+}
+
+/* 把模型的「行内文字 + 错误片段」对齐到这一行的像素词块。
+   模型抄整行时常常漏半句，按字符比例换算会漂；按词序号映射到词块位置更稳。
+   模型抄得比词块少太多或干脆没给整行文字时返回 null，交给上层退化成整行标注。 */
+function alignToBlocks(line, item, error) {
+  const blocks = line.blocks || [];
+  if (blocks.length < 2) return null;
+  const words = normalizeForMatch(item.text).split(' ').filter(Boolean);
+  if (!words.length) return null;
+  const ratio = words.length / blocks.length;
+  if (ratio < 0.65 || ratio > 1.5) return null;
+  const target = (normalizeForMatch(item.match) || normalizeForMatch(error.text)).split(' ').filter(Boolean);
+  if (!target.length) return null;
+  const beforeWords = normalizeForMatch(item.before).split(' ').filter(Boolean);
+  // 错误首词在整行文字里的序号；从 before 附近开始找，避免同词多次出现时认错
+  let startWord = -1;
+  const searchFrom = Math.max(0, beforeWords.length - 2);
+  for (let index = searchFrom; index < words.length; index += 1) {
+    if (similarity(words[index], target[0]) >= 0.7) {
+      startWord = index;
+      break;
+    }
+  }
+  if (startWord < 0) return null;
+  const endWord = Math.min(words.length - 1, startWord + target.length - 1);
+  const scale = blocks.length / words.length;
+  const from = Math.min(blocks.length - 1, Math.floor(startWord * scale));
+  const to = Math.min(blocks.length - 1, Math.max(from, Math.ceil((endWord + 1) * scale) - 1));
+  return { x0: blocks[from].l, x1: blocks[to].r };
+}
+
+/* 一条错误在一行里的框。分三级：
+   词块能对上 → 框住错误所在的词块范围；
+   只能对上整行的文字比例 → 按比例框一段；
+   都对不上 → 整行标注，交给老师自己看图。 */
+function lineItemBox(line, geometry, item, error) {
+  const width = geometry.width || 1;
+  const lineSpan = line.x1 - line.x0;
+  const text = normalizeForMatch(item.text);
+  const before = normalizeForMatch(item.before);
+  const target = normalizeForMatch(item.match) || normalizeForMatch(error.text);
+  const span = findSpan(text, before, target);
+  const aligned = alignToBlocks(line, item, error);
+
+  let precision = 'line';
+  if (aligned) precision = 'span';
+  else if (span && span.score >= SPAN_SCORE) precision = 'span';
+
+  let x0 = line.x0;
+  let x1 = line.x1;
+  let confidence = span ? span.score : 0;
+  if (aligned) {
+    x0 = aligned.x0;
+    x1 = aligned.x1;
+    confidence = Math.max(confidence, 0.8);
+  } else if (precision === 'span') {
+    let start = span.start;
+    let length = span.length;
+    const total = weightSum(text) || 1;
+    if (start + length > total) {
+      if (length >= total) {
+        length = total;
+        start = 0;
+      } else {
+        start = total - length;
+      }
+    }
+    x0 = line.x0 + (lineSpan * start) / total;
+    x1 = line.x0 + (lineSpan * (start + length)) / total;
+  }
+
+  if (precision === 'span') {
+    // 两侧各让出 0.6% 图宽，避免首尾字母被框边切掉
+    x0 = Math.max(line.x0, x0 - width * 0.006);
+    x1 = Math.min(line.x1, x1 + width * 0.006);
+    const minWidth = width * 0.04;
+    if (x1 - x0 < minWidth) {
+      const center = (x0 + x1) / 2;
+      x0 = Math.max(line.x0, center - minWidth / 2);
+      x1 = Math.min(line.x1, center + minWidth / 2);
+    }
+  }
+  const { top, bottom } = boxAt(line, x0, x1);
+  const x = round4(clamp01(x0 / width, 0, 0.99));
+  const y = round4(clamp01(top / geometry.height, 0, 0.99));
+  return {
+    found: true,
+    precision,
+    confidence,
+    x,
+    y,
+    w: round4(clamp01((x1 - x0) / width, 0.008, 1 - x)),
+    h: round4(clamp01((bottom - top) / geometry.height, 0.008, 1 - y))
+  };
+}
+
+function clamp01(value, lo, hi) {
+  return Math.max(lo, Math.min(hi, value));
+}
+
+/* 把模型的「行号 + 行内文字」换算成与纠错清单等长的归一化框。
+   行号对不上、图片里没有这一行，记为未找到（小程序会让老师补框）。
+   匹配勉强、只能整行标注的，仍算找到，但单独计数，方便提示老师核一遍。 */
+function mapLineItems(raw, errors, geometry) {
+  const payload = raw && typeof raw === 'object' ? raw : {};
+  const byIndex = new Map();
+  // 诊断用：模型给的行号、匹配分、分级。只跟着响应返回，不落库
+  const detail = errors.map(() => ({ line: null, score: 0, precision: 'none' }));
+  let coarseCount = 0;
+  (Array.isArray(payload.items) ? payload.items : []).forEach((item) => {
+    const index = Number(item && item.i);
+    if (!Number.isInteger(index) || index < 0 || index >= errors.length || byIndex.has(index)) return;
+    if (!item || item.found === false) return;
+    const lineNo = Number(item.line);
+    detail[index].line = Number.isFinite(lineNo) ? lineNo : null;
+    detail[index].lineText = String(item.text || '').slice(0, 60);
+    const line = Number.isInteger(lineNo) ? geometry.lines[lineNo - 1] : null;
+    if (!line) return;
+    const box = lineItemBox(line, geometry, item, errors[index]);
+    detail[index].score = Math.round((box.confidence || 0) * 100) / 100;
+    detail[index].precision = box.precision;
+    if (box.precision !== 'span') coarseCount += 1;
+    // 存库只留 i/坐标，precision 与 confidence 只在这里用来分级
+    byIndex.set(index, {
+      i: index,
+      found: true,
+      x: box.x,
+      y: box.y,
+      w: box.w,
+      h: box.h
+    });
+  });
+  const items = errors.map((_, index) => byIndex.get(index) || { i: index, found: false });
+  const locatedCount = items.filter((item) => item.found).length;
+  return { items, locatedCount, missedCount: items.length - locatedCount, coarseCount, detail };
 }
 
 function normalizeChoiceText(value) {
@@ -473,6 +791,7 @@ module.exports = {
   parseQuestion,
   editComment,
   locateAnnotations,
+  mapLineItems,
   normalizeQuestion,
   fetchImage
 };

@@ -423,7 +423,11 @@ async function locateEssayAnnotations(store, ownerKey, body) {
     return {
       essay: publicBatch(currentEssay),
       located: located.locatedCount,
-      missed: located.missedCount
+      missed: located.missedCount,
+      // 只能整行标注、建议老师核一眼的条数（定位可靠时是 0）
+      coarse: located.coarseCount || 0,
+      // 诊断用：模型给的行号、匹配分、分级。只在响应里，不落库
+      detail: located.detail || []
     };
   });
 }

@@ -9,10 +9,11 @@
 
 ## 代码线
 
-- **称呼约定（2026-12-09 王老师指定）：提到「点墨」默认指 1.0 的最新版**；2.0 平台版必须明说「点墨 2.0 / 平台版」。1.0 最新版指 `/Users/tony/Documents/ChatGPT/点墨1.0` 源码主线（桌面现放的 v1.4.2 打包版不是最新，最新打包是 v1.4.4）。
-- **2.0 平台线**：主工作区 `/Users/tony/Documents/ChatGPT/作文批改平台`，分支 `codex/dianmo-platform-completion`。多账户、青笺界面、`platform-server.js` + `platform-db.js` + 教师工作进程 `server.js`。
-- **1.0 单机线**：v1.4.2 停在 tag `317dc1f`。批注打印功能在独立 worktree `/Users/tony/Documents/ChatGPT/作文批改平台/01_版本分支/点墨1.0-批注`，分支 `feature/1.0-print-annotations`（v1.5.0）。**改 1.0 不要动主工作区**。
-- 启动：1.0 跑 `node server.js`（或双击 `启动.command`）；2.0 跑 `platform-server.js`。
+- **称呼约定（2026-12-09 王老师指定）：提到「点墨」默认指 1.0 的最新版，所有新更新以 1.0 为基础**。1.0 最新版 = `/Users/tony/Documents/ChatGPT/点墨1.0` 源码主线（main，含 `cda4ac0` 安全修复）；桌面最新打包是 v1.4.4（`点墨 1.0.app`），旁边另有旧 v1.4.2（`点墨.app`）。
+- **2.0 平台线已去掉（2026-12-09 王老师决定）**：桌面 app 与安装包 zip 已删；平台代码（`platform-server.js`、workspace v2 等）留在 git 历史不再维护，不再投入。主仓库本身保留——小程序还挂在里面。
+- **微信小程序继续独立维护**：不算 2.0，新功能继续先做在小程序，1.0 桌面版按需跟进。
+- **1.0 单机线**：批注打印功能在独立 worktree `/Users/tony/Documents/ChatGPT/作文批改平台/01_版本分支/点墨1.0-批注`，分支 `feature/1.0-print-annotations`（v1.5.0）。**改 1.0 不要动主工作区**。
+- 启动：1.0 跑 `node server.js`（或双击 `启动.command`）。
 
 ## 1.0 数据结构
 

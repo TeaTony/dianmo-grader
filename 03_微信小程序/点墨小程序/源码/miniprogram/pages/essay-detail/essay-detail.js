@@ -497,7 +497,14 @@ Page({
       this.annoSource = body.essay;
       this.applyAnnotateFromEssay(body.essay);
       const missed = Number(body.missed) || 0;
-      api.toast(missed ? `已定位 ${body.located} 条，${missed} 条可手动补框` : '定位完成', 'success');
+      const coarse = Number(body.coarse) || 0;
+      if (missed) {
+        api.toast(`已定位 ${body.located} 条，${missed} 条可手动补框`, 'success');
+      } else if (coarse) {
+        api.toast(`已定位 ${body.located} 条，其中 ${coarse} 条只标到整行，建议核对`, 'success');
+      } else {
+        api.toast('定位完成', 'success');
+      }
     } catch (error) {
       api.toast(error.message || '定位失败');
     } finally {

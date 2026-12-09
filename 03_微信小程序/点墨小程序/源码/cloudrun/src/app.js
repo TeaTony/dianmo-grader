@@ -192,7 +192,9 @@ function createHandler(store) {
           ok: true,
           essay: located.result.essay,
           located: located.result.located,
-          missed: located.result.missed
+          missed: located.result.missed,
+          coarse: located.result.coarse,
+          detail: located.result.detail
         });
       }
 

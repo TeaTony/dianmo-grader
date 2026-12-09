@@ -416,8 +416,6 @@
 }
 
 .btn-ai {
-  flex: none;
-  width: auto;
   padding: 12rpx 22rpx;
   border: 1rpx solid #c4b5fd;
   border-radius: 999rpx;
@@ -499,8 +497,6 @@
 }
 
 .anno-btn {
-  flex: none;
-  width: auto;
   padding: 10rpx 22rpx;
   border: 1rpx solid var(--line);
   border-radius: 999rpx;
@@ -509,6 +505,14 @@
   font-size: 23rpx;
   font-weight: 600;
   line-height: 1.3;
+}
+
+/* 模拟器基础库给 button 默认宽度（184px），类选择器特异性不够压不掉，
+   需要用「父类 + 子类」提高特异性，恢复按内容自适应宽度 */
+.anno-toolbar .anno-btn,
+.comment-head .btn-ai {
+  flex: none;
+  width: auto;
 }
 
 .anno-btn-main {
