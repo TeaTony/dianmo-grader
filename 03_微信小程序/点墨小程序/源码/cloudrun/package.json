@@ -1,0 +1,18 @@
+{
+  "name": "dianmo-cloudrun",
+  "version": "0.1.0",
+  "private": true,
+  "description": "点墨微信小程序云托管服务",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test ../test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "jpeg-js": "^0.4.4",
+    "mysql2": "^3.14.5"
+  }
+}

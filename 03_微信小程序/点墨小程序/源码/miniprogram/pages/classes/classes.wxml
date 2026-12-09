@@ -1,0 +1,58 @@
+<view class="page">
+  <view class="section-head">
+    <view>
+      <view class="title">班级与学生</view>
+      <view class="muted small">先建班导入名单，批改时就能按学号对应到人</view>
+    </view>
+    <button class="new-btn" bindtap="addClass">＋ 新建班级</button>
+  </view>
+
+  <view wx:if="{{loading}}" class="card empty">正在读取班级</view>
+
+  <view wx:elif="{{error}}" class="card">
+    <view class="section-title">读取失败</view>
+    <view class="muted small error-text">{{error}}</view>
+    <button class="btn-ghost retry-btn" bindtap="retry">重新加载</button>
+  </view>
+
+  <view wx:elif="{{!classes.length}}" class="card empty">
+    <view class="empty-icon">班</view>
+    <view class="empty-title">还没有班级</view>
+    <view class="small empty-copy">
+      新建班级后可以导入 Excel 名单或手动添加学生。
+      建批次时选好班级，上传作文后一键按名单顺序绑定到人。
+    </view>
+    <button class="btn-primary empty-action" bindtap="addClass">＋ 新建第一个班级</button>
+  </view>
+
+  <block wx:else>
+    <view wx:if="{{unboundEssays}}" class="card unbound-card">
+      还有 {{unboundEssays}} 篇作文没有绑定学生，进批次点「按名单绑定」即可补上。
+    </view>
+
+    <view
+      wx:for="{{classes}}"
+      wx:key="id"
+      class="card class-card"
+      data-id="{{item.id}}"
+      bindtap="openClass"
+    >
+      <view class="row-between">
+        <view class="grow">
+          <view class="class-name">{{item.name}}</view>
+          <view class="muted small meta-text">{{item.metaText}}</view>
+        </view>
+        <view class="chevron">›</view>
+      </view>
+      <view wx:if="{{item.hasStats}}" class="tier-line">
+        <text
+          wx:for="{{item.tiers}}"
+          wx:for-item="tier"
+          wx:key="label"
+          class="tier-chip {{tier.count ? 'tier-chip-on' : ''}}"
+        >{{tier.label}} {{tier.count}}</text>
+      </view>
+      <view wx:else class="muted small no-stat-tip">还没有已批改的作文，统计批改后自动生成</view>
+    </view>
+  </block>
+</view>

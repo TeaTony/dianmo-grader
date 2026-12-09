@@ -1,0 +1,111 @@
+.class-head {
+  margin-top: 8rpx;
+}
+
+.head-meta {
+  margin-top: 8rpx;
+}
+
+.head-action {
+  background: #fff;
+  color: var(--ink);
+  border: 1rpx solid var(--line);
+  padding: 14rpx 22rpx;
+  font-size: 24rpx;
+  flex-shrink: 0;
+}
+
+.actions {
+  display: flex;
+  gap: 16rpx;
+  margin-top: 22rpx;
+}
+
+.action-btn {
+  flex: 1;
+}
+
+.import-tip {
+  margin: 12rpx 8rpx 0;
+}
+
+.list-head {
+  margin: 34rpx 4rpx 18rpx;
+}
+
+.student-card {
+  margin-top: 16rpx;
+}
+
+.seat-no {
+  width: 74rpx;
+  text-align: center;
+  padding: 8rpx 0;
+  border-radius: 14rpx;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 26rpx;
+  font-weight: 750;
+  flex-shrink: 0;
+}
+
+.student-meta {
+  margin-top: 6rpx;
+}
+
+.actions-cell {
+  gap: 12rpx;
+  flex-shrink: 0;
+}
+
+.mini-btn {
+  background: #fff;
+  color: var(--ink);
+  border: 1rpx solid var(--line);
+  padding: 10rpx 22rpx;
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+
+.mini-btn.danger {
+  color: var(--danger);
+  border-color: #fecaca;
+}
+
+.edit-note {
+  margin-top: 18rpx;
+  line-height: 1.6;
+}
+
+.danger-zone {
+  margin-top: 46rpx;
+  text-align: center;
+}
+
+.delete-batch-btn {
+  background: #fff;
+  color: var(--danger);
+  border: 1rpx solid #fecaca;
+  padding: 20rpx 26rpx;
+}
+
+.danger-note {
+  margin-top: 12rpx;
+  font-size: 22rpx;
+  color: var(--ink-3);
+}
+
+.error-text {
+  margin-top: 10rpx;
+  word-break: break-all;
+}
+
+.retry-btn {
+  margin-top: 20rpx;
+}
+
+.empty-title {
+  font-size: 30rpx;
+  font-weight: 700;
+  margin-bottom: 10rpx;
+}

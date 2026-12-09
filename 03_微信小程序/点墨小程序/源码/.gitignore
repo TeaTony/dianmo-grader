@@ -1,0 +1,7 @@
+node_modules/
+.DS_Store
+cloudrun/data/
+*.log
+project.private.config.json
+# 合成测试图，没有任何测试引用，只留本机
+test-fixtures/

@@ -1,0 +1,103 @@
+<view class="page">
+  <view wx:if="{{loading}}" class="card empty">正在读取班级</view>
+
+  <view wx:elif="{{error}}" class="card">
+    <view class="section-title">读取失败</view>
+    <view class="muted small error-text">{{error}}</view>
+    <button class="btn-ghost retry-btn" bindtap="retry">重新加载</button>
+  </view>
+
+  <block wx:else>
+    <view class="card class-head">
+      <view class="row-between">
+        <view class="grow">
+          <view class="title">{{klass.name}}</view>
+          <view class="muted small head-meta">
+            {{studentCount}} 名学生
+            <text wx:if="{{klass.hasStats}}"> · {{klass.essayCount}} 篇已批 · 平均 {{klass.avg}} 分</text>
+          </view>
+        </view>
+        <button class="head-action" bindtap="renameClass">改班名</button>
+      </view>
+      <view wx:if="{{klass.hasStats}}" class="tier-line">
+        <text
+          wx:for="{{klass.tiers}}"
+          wx:for-item="tier"
+          wx:key="label"
+          class="tier-chip {{tier.count ? 'tier-chip-on' : ''}}"
+        >{{tier.label}} {{tier.count}}</text>
+      </view>
+    </view>
+
+    <view class="actions">
+      <button class="btn-primary action-btn" bindtap="openAdd">＋ 添加学生</button>
+      <button class="btn-ghost action-btn" loading="{{importing}}" bindtap="importRoster">
+        导入名单（Excel / CSV）
+      </button>
+    </view>
+    <view class="muted small import-tip">名单表格带「姓名、学号」两列即可，从聊天记录里选文件。</view>
+
+    <view class="section-head list-head">
+      <view class="title">学生名单</view>
+      <view class="muted small">点学生看个人档案</view>
+    </view>
+
+    <view wx:if="{{!students.length}}" class="card empty">
+      <view class="empty-title">名单还是空的</view>
+      <view class="small">逐个添加，或直接导入一份 Excel 名单。</view>
+    </view>
+
+    <view
+      wx:for="{{students}}"
+      wx:key="id"
+      class="card student-card"
+      data-id="{{item.id}}"
+      bindtap="openProfile"
+    >
+      <view class="row-between">
+        <view class="grow row">
+          <view class="seat-no">{{item.seatNo || '—'}}</view>
+          <view class="grow">
+            <view class="student-name">{{item.name}}</view>
+            <view class="muted small student-meta">
+              <text wx:if="{{item.essayCount}}">{{item.essayCount}} 篇 · 平均 {{item.avg}} 分</text>
+              <text wx:else>还没有已批改作文</text>
+            </view>
+          </view>
+        </view>
+        <view class="row actions-cell">
+          <button class="mini-btn" data-id="{{item.id}}" catchtap="openEdit">改</button>
+          <button class="mini-btn danger" data-id="{{item.id}}" catchtap="deleteStudent">删</button>
+        </view>
+      </view>
+    </view>
+
+    <view class="danger-zone">
+      <button class="delete-batch-btn" bindtap="deleteClass">删除班级</button>
+      <view class="danger-note">只有空班级可以删除；改名会同步到已有批次的班级显示。</view>
+    </view>
+  </block>
+
+  <view wx:if="{{sheet.visible}}" class="sheet-mask" bindtap="closeSheet">
+    <view class="sheet" catchtap="stopBubble">
+      <view class="sheet-title">{{sheet.mode === 'add' ? '添加学生' : '修改学生信息'}}</view>
+      <view class="sheet-body">
+        <view class="field">
+          <text class="label">姓名 *</text>
+          <input class="input" value="{{sheet.name}}" placeholder="2—4 字姓名" bindinput="onSheetName" />
+        </view>
+        <view class="field">
+          <text class="label">学号 / 考号</text>
+          <input class="input" value="{{sheet.seatNo}}" placeholder="如 24，可留空" bindinput="onSheetSeat" />
+        </view>
+        <view wx:if="{{sheet.mode === 'edit'}}" class="muted small edit-note">
+          改名或改学号后，已绑定的作文和档案自动跟着更新。
+        </view>
+      </view>
+      <view class="sheet-actions">
+        <button class="btn-ghost" bindtap="closeSheet">取消</button>
+        <button class="btn-primary" loading="{{sheet.saving}}" bindtap="saveSheet">保存</button>
+      </view>
+    </view>
+  </view>
+</view>

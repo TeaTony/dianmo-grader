@@ -1,0 +1,78 @@
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18rpx;
+  margin: 8rpx 4rpx 24rpx;
+}
+
+.new-btn {
+  background: var(--blue);
+  color: #fff;
+  padding: 16rpx 24rpx;
+  font-size: 26rpx;
+  flex-shrink: 0;
+}
+
+.class-card {
+  margin-top: 20rpx;
+}
+
+.class-name {
+  font-size: 34rpx;
+  font-weight: 750;
+}
+
+.meta-text {
+  margin-top: 8rpx;
+}
+
+.chevron {
+  color: var(--ink-3);
+  font-size: 40rpx;
+  flex-shrink: 0;
+}
+
+.tier-chip-on {
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-weight: 700;
+}
+
+.unbound-card {
+  background: var(--orange-soft);
+  color: #9a4a0d;
+  font-size: 24rpx;
+  line-height: 1.6;
+}
+
+.empty-icon {
+  font-size: 64rpx;
+  font-weight: 800;
+  color: var(--blue);
+  margin-bottom: 16rpx;
+}
+
+.empty-title {
+  font-size: 30rpx;
+  font-weight: 700;
+  margin-bottom: 10rpx;
+}
+
+.empty-copy {
+  line-height: 1.7;
+  text-align: left;
+}
+
+.empty-action {
+  margin-top: 28rpx;
+}
+
+.retry-btn {
+  margin-top: 20rpx;
+}
+
+.error-text {
+  margin-top: 10rpx;
+  word-break: break-all;
+}

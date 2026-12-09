@@ -1,0 +1,122 @@
+.profile-head {
+  margin-top: 8rpx;
+}
+
+.student-big {
+  font-size: 42rpx;
+  font-weight: 800;
+}
+
+.head-meta {
+  margin-top: 8rpx;
+}
+
+.head-action {
+  background: #fff;
+  color: var(--ink);
+  border: 1rpx solid var(--line);
+  padding: 14rpx 22rpx;
+  font-size: 24rpx;
+  flex-shrink: 0;
+}
+
+.avg-value {
+  font-size: 72rpx;
+  font-weight: 800;
+  color: var(--blue);
+  line-height: 1.1;
+}
+
+.stat-grid {
+  display: flex;
+  gap: 26rpx;
+  align-items: flex-end;
+}
+
+.stat-cell {
+  text-align: center;
+}
+
+.stat-num {
+  font-size: 30rpx;
+  font-weight: 750;
+}
+
+.stat-label {
+  margin-top: 4rpx;
+}
+
+.dim-row {
+  display: flex;
+  gap: 14rpx;
+}
+
+.dim-cell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12rpx 0;
+  border-radius: 16rpx;
+  background: #f8fafd;
+}
+
+.dim-label {
+  font-size: 22rpx;
+  color: var(--ink-3);
+}
+
+.dim-value {
+  font-size: 30rpx;
+  font-weight: 750;
+  margin-top: 4rpx;
+}
+
+.tier-chip-on {
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-weight: 700;
+}
+
+.class-avg {
+  margin-top: 14rpx;
+}
+
+.list-head {
+  margin: 34rpx 4rpx 18rpx;
+}
+
+.record-card {
+  margin-top: 16rpx;
+}
+
+.record-title {
+  font-size: 30rpx;
+  font-weight: 650;
+}
+
+.record-meta {
+  margin-top: 6rpx;
+}
+
+.record-score {
+  font-size: 44rpx;
+  font-weight: 800;
+  color: var(--blue);
+  flex-shrink: 0;
+}
+
+.error-text {
+  margin-top: 10rpx;
+  word-break: break-all;
+}
+
+.retry-btn {
+  margin-top: 20rpx;
+}
+
+.empty-title {
+  font-size: 30rpx;
+  font-weight: 700;
+  margin-bottom: 10rpx;
+}

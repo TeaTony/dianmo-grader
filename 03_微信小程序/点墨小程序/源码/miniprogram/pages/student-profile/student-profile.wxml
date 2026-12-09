@@ -1,0 +1,106 @@
+<view class="page">
+  <view wx:if="{{loading}}" class="card empty">正在读取档案</view>
+
+  <view wx:elif="{{error}}" class="card">
+    <view class="section-title">读取失败</view>
+    <view class="muted small error-text">{{error}}</view>
+    <button class="btn-ghost retry-btn" bindtap="retry">重新加载</button>
+  </view>
+
+  <block wx:else>
+    <view class="card profile-head">
+      <view class="row-between">
+        <view class="grow">
+          <view class="student-big">{{student.name}}</view>
+          <view class="muted small head-meta">
+            {{student.className || '未分班'}}
+            <text wx:if="{{student.seatNo}}"> · {{student.seatNo}} 号</text>
+          </view>
+        </view>
+        <button class="head-action" bindtap="openEdit">改信息</button>
+      </view>
+    </view>
+
+    <view class="card stats-card">
+      <view class="row-between">
+        <view>
+          <view class="avg-value">{{stats.avg === null ? '—' : stats.avg}}</view>
+          <view class="muted small">平均分（满分 25）</view>
+        </view>
+        <view class="stat-grid">
+          <view wx:for="{{statCells}}" wx:for-item="cell" wx:key="label" class="stat-cell">
+            <view class="stat-num">{{cell.value}}</view>
+            <view class="muted small stat-label">{{cell.label}}</view>
+          </view>
+        </view>
+      </view>
+      <view class="divider"></view>
+      <view class="dim-row">
+        <view wx:for="{{dimensionCells}}" wx:for-item="dim" wx:key="label" class="dim-cell">
+          <text class="dim-label">{{dim.label}}</text>
+          <text class="dim-value">{{dim.value}}</text>
+        </view>
+      </view>
+      <view class="tier-line">
+        <text
+          wx:for="{{student.tiers}}"
+          wx:for-item="tier"
+          wx:key="label"
+          class="tier-chip {{tier.count ? 'tier-chip-on' : ''}}"
+        >{{tier.label}} {{tier.count}}</text>
+      </view>
+      <view wx:if="{{classAvgText}}" class="muted small class-avg">{{classAvgText}}</view>
+      <view wx:if="{{stats.pending}}" class="muted small class-avg">还有 {{stats.pending}} 篇绑定的作文没出分</view>
+    </view>
+
+    <view class="section-head list-head">
+      <view class="title">成绩记录</view>
+      <view class="muted small">从早到晚排列，点开看当次批改</view>
+    </view>
+
+    <view wx:if="{{!records.length}}" class="card empty">
+      <view class="empty-title">还没有成绩记录</view>
+      <view class="small">在批次里给这位学生绑定作文并批改后，这里会自动汇总。</view>
+    </view>
+
+    <view
+      wx:for="{{records}}"
+      wx:key="essayId"
+      class="card record-card"
+      data-batch-id="{{item.batchId}}"
+      data-essay-id="{{item.essayId}}"
+      bindtap="openRecord"
+    >
+      <view class="row-between">
+        <view class="grow">
+          <view class="record-title">{{item.batchTitle}}</view>
+          <view class="muted small record-meta">
+            {{item.dateText}} · 第 {{item.no}} 篇 · {{item.wordCount}} 词
+            <text wx:if="{{item.tierShort}}"> · {{item.tierShort}}</text>
+          </view>
+        </view>
+        <view class="record-score">{{item.score}}</view>
+      </view>
+    </view>
+  </block>
+
+  <view wx:if="{{sheet.visible}}" class="sheet-mask" bindtap="closeSheet">
+    <view class="sheet" catchtap="stopBubble">
+      <view class="sheet-title">修改学生信息</view>
+      <view class="sheet-body">
+        <view class="field">
+          <text class="label">姓名 *</text>
+          <input class="input" value="{{sheet.name}}" placeholder="2—4 字姓名" bindinput="onSheetName" />
+        </view>
+        <view class="field">
+          <text class="label">学号 / 考号</text>
+          <input class="input" value="{{sheet.seatNo}}" placeholder="如 24，可留空" bindinput="onSheetSeat" />
+        </view>
+      </view>
+      <view class="sheet-actions">
+        <button class="btn-ghost" bindtap="closeSheet">取消</button>
+        <button class="btn-primary" loading="{{sheet.saving}}" bindtap="saveSheet">保存</button>
+      </view>
+    </view>
+  </view>
+</view>

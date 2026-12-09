@@ -1,0 +1,135 @@
+.intro-card {
+  background:
+    radial-gradient(circle at 92% 8%, rgba(249, 115, 22, 0.16), transparent 34%),
+    #fff;
+}
+
+.intro-copy {
+  margin-top: 10rpx;
+}
+
+.scan-btn {
+  margin-top: 24rpx;
+  padding: 20rpx;
+  background: var(--blue-soft);
+  color: var(--blue);
+  border: 1rpx dashed #aecbfa;
+  font-size: 26rpx;
+}
+
+.first {
+  margin-top: 0;
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18rpx;
+}
+
+.picker-value {
+  display: flex;
+  align-items: center;
+  min-height: 88rpx;
+  padding: 20rpx 22rpx;
+  background: #f8fafd;
+  border: 1rpx solid var(--line);
+  border-radius: 20rpx;
+  color: var(--ink);
+  font-size: 28rpx;
+}
+
+.class-tip {
+  margin-top: 10rpx;
+  color: var(--blue);
+}
+
+.point-label {
+  margin-bottom: 0;
+}
+
+.title-input {
+  min-height: 120rpx;
+  padding: 22rpx;
+}
+
+.point-list {
+  margin-top: 16rpx;
+}
+
+.point-card {
+  margin-top: 14rpx;
+  padding: 18rpx;
+  border: 1rpx solid var(--line);
+  border-radius: 22rpx;
+  background: #f8fafd;
+}
+
+.point-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: 12rpx;
+}
+
+.point-no {
+  width: 48rpx;
+  height: 48rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 15rpx;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 23rpx;
+  font-weight: 750;
+}
+
+.point-caption {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-3);
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.point-input {
+  min-height: 108rpx;
+  padding: 16rpx 18rpx;
+  border-color: #dbe4f1;
+  background: #fff;
+  font-size: 27rpx;
+  line-height: 1.6;
+}
+
+.remove-point {
+  width: auto;
+  height: 48rpx;
+  padding: 0 14rpx;
+  flex: none;
+  border-radius: 14rpx;
+  background: #fff;
+  color: var(--ink-3);
+  border: 1rpx solid var(--line);
+  font-size: 22rpx;
+  font-weight: 550;
+  line-height: 46rpx;
+}
+
+.add-point {
+  margin-top: 16rpx;
+  padding: 15rpx;
+  background: #fff;
+  color: var(--blue);
+  border: 1rpx dashed #aecbfa;
+  font-size: 24rpx;
+}
+
+.fixed-notice {
+  margin: 24rpx 4rpx;
+}
+
+.submit-btn {
+  box-shadow: 0 18rpx 40rpx -22rpx rgba(249, 115, 22, 0.9);
+}
