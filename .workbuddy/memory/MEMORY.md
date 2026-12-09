@@ -4,9 +4,12 @@
 
 - 全部项目对话、当前进度、未闭环事项和 zcode 接手步骤见 `ZCODE_HANDOFF_20261208.md`。
 - 小程序详情页批注与 AI 评语已有本地提交 `881c172`，但上传阶段中断；继续前先核对云托管版本与 `uploadInfo`。
+- 浏览器自动化优先用 Edge（王老师当日指定）；本项目注意：日常 Chrome 里公众号（苏州新区五中）与小程序是两个账号，同域登录互相挤，动小程序后台前先看用户开着哪些 tab。
+- **发布流程固定（2026-12-09 王老师指定）：每次发布只做「提交 git + 发云托管 + 上传小程序」，不生成体验版二维码，不再做公众平台控制台自动化。**
 
 ## 代码线
 
+- **称呼约定（2026-12-09 王老师指定）：提到「点墨」默认指 1.0 的最新版**；2.0 平台版必须明说「点墨 2.0 / 平台版」。1.0 最新版指 `/Users/tony/Documents/ChatGPT/点墨1.0` 源码主线（桌面现放的 v1.4.2 打包版不是最新，最新打包是 v1.4.4）。
 - **2.0 平台线**：主工作区 `/Users/tony/Documents/ChatGPT/作文批改平台`，分支 `codex/dianmo-platform-completion`。多账户、青笺界面、`platform-server.js` + `platform-db.js` + 教师工作进程 `server.js`。
 - **1.0 单机线**：v1.4.2 停在 tag `317dc1f`。批注打印功能在独立 worktree `/Users/tony/Documents/ChatGPT/作文批改平台/01_版本分支/点墨1.0-批注`，分支 `feature/1.0-print-annotations`（v1.5.0）。**改 1.0 不要动主工作区**。
 - 启动：1.0 跑 `node server.js`（或双击 `启动.command`）；2.0 跑 `platform-server.js`。
