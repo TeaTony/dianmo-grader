@@ -5,6 +5,8 @@ const { parseQuestion, editComment } = require('./ai');
 const { effectiveResult } = require('./result');
 const { uid, sendJson, readJsonBody, cleanText } = require('./util');
 const domain = require('./domain');
+const roster = require('./roster');
+const stats = require('./stats');
 
 function errorPayload(error) {
   return {
@@ -90,7 +92,9 @@ function createHandler(store) {
     let body = {};
     if (req.method !== 'GET') {
       try {
-        body = await readJsonBody(req);
+        // 名单导入的 base64 文件体放宽到 12MB（文件本身限 5MB）
+        const limit = url.pathname === '/api/student/import' ? 12 * 1024 * 1024 : undefined;
+        body = await readJsonBody(req, limit);
       } catch (error) {
         return sendJson(res, error.status || 400, errorPayload(error));
       }
@@ -134,7 +138,14 @@ function createHandler(store) {
 
       if (url.pathname === '/api/batch/get' && req.method === 'GET') {
         const batch = await domain.getBatch(store, auth.ownerKey, url.searchParams.get('id'));
-        return sendJson(res, 200, { ok: true, batch });
+        // 名单一起带回：作文列表显示学生名、绑定弹窗都要用
+        const workspace = await store.read(auth.ownerKey);
+        return sendJson(res, 200, {
+          ok: true,
+          batch,
+          classes: workspace.classes.map((item) => ({ id: item.id, name: item.name })),
+          students: roster.listRoster(workspace).students
+        });
       }
 
       if (url.pathname === '/api/essay/register' && req.method === 'POST') {
@@ -152,6 +163,71 @@ function createHandler(store) {
       if (url.pathname === '/api/essay/delete' && req.method === 'POST') {
         await domain.deleteEssay(store, auth.ownerKey, body);
         return sendJson(res, 200, { ok: true });
+      }
+
+      if (url.pathname === '/api/essay/bind' && req.method === 'POST') {
+        const bound = await domain.bindEssay(store, auth.ownerKey, body);
+        return sendJson(res, 200, { ok: true, essay: bound.result.essay });
+      }
+
+      if (url.pathname === '/api/essay/bind-order' && req.method === 'POST') {
+        const ordered = await domain.bindBatchByOrder(store, auth.ownerKey, body);
+        return sendJson(res, 200, { ok: true, result: ordered.result });
+      }
+
+      /* ---------- 班级与学生名单 ---------- */
+
+      if (url.pathname === '/api/roster' && req.method === 'GET') {
+        const workspace = await store.read(auth.ownerKey);
+        return sendJson(res, 200, { ok: true, roster: roster.listRoster(workspace) });
+      }
+
+      if (url.pathname === '/api/class/create' && req.method === 'POST') {
+        const created = await roster.createClass(store, auth.ownerKey, body);
+        return sendJson(res, 200, { ok: true, class: created.result.class });
+      }
+
+      if (url.pathname === '/api/class/update' && req.method === 'POST') {
+        const updated = await roster.updateClass(store, auth.ownerKey, body);
+        return sendJson(res, 200, { ok: true, class: updated.result.class });
+      }
+
+      if (url.pathname === '/api/class/delete' && req.method === 'POST') {
+        await roster.deleteClass(store, auth.ownerKey, cleanText(body.id, 80));
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (url.pathname === '/api/student/create' && req.method === 'POST') {
+        const created = await roster.createStudent(store, auth.ownerKey, body);
+        return sendJson(res, 200, { ok: true, student: created.result.student });
+      }
+
+      if (url.pathname === '/api/student/update' && req.method === 'POST') {
+        const updated = await roster.updateStudent(store, auth.ownerKey, body);
+        return sendJson(res, 200, { ok: true, student: updated.result.student });
+      }
+
+      if (url.pathname === '/api/student/delete' && req.method === 'POST') {
+        const removed = await roster.deleteStudent(store, auth.ownerKey, cleanText(body.id, 80));
+        return sendJson(res, 200, { ok: true, unbound: removed.result.unbound });
+      }
+
+      if (url.pathname === '/api/student/import' && req.method === 'POST') {
+        const imported = await roster.importStudents(store, auth.ownerKey, body);
+        return sendJson(res, 200, { ok: true, result: imported.result });
+      }
+
+      /* ---------- 统计与学生档案 ---------- */
+
+      if (url.pathname === '/api/student/profile' && req.method === 'GET') {
+        const workspace = await store.read(auth.ownerKey);
+        const profile = stats.studentProfile(workspace, url.searchParams.get('id'));
+        return sendJson(res, 200, { ok: true, profile });
+      }
+
+      if (url.pathname === '/api/stats/classes' && req.method === 'GET') {
+        const workspace = await store.read(auth.ownerKey);
+        return sendJson(res, 200, { ok: true, overview: stats.classOverview(workspace) });
       }
 
       if (url.pathname === '/api/grade/start' && req.method === 'POST') {

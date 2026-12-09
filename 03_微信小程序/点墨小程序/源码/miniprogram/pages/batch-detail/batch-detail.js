@@ -6,6 +6,7 @@ const { chooseImages } = require('../../utils/media');
 const MAX_ESSAYS = 60;
 const PICK_ONCE = 20;
 const URL_REFRESH_INTERVAL = 15 * 60 * 1000;
+const TIERS = ['一档', '二档', '三档', '四档', '五档'];
 
 Page({
   data: {
@@ -21,7 +22,24 @@ Page({
     deleting: false,
     gradeState: 'idle',
     gradePercent: 0,
-    gradeText: ''
+    gradeText: '',
+    // 名单与统计：batch/get 一起返回
+    students: [],
+    bindSheet: {
+      visible: false,
+      essayId: '',
+      essayNo: 0,
+      list: []
+    },
+    stats: {
+      hasStats: false,
+      count: 0,
+      avg: '—',
+      max: '—',
+      min: '—',
+      ungraded: 0,
+      tiers: []
+    }
   },
 
   pollTimer: null,
@@ -51,6 +69,7 @@ Page({
     if (!this.data.id) return;
     try {
       const body = await api.get('/api/batch/get', { id: this.data.id });
+      this.setData({ students: body.students || [] });
       this.applyBatch(body.batch);
       if (body.batch.gradeJob && body.batch.gradeJob.state === 'running') {
         this.schedulePoll();
@@ -62,12 +81,23 @@ Page({
 
   applyBatch(batch) {
     const job = batch.gradeJob || {};
-    const essays = (batch.essays || []).map((essay) => Object.assign({}, essay, {
-      statusText: statusText(essay),
-      scoreText: effectiveResult(essay)
-        ? `${effectiveResult(essay).score} 分`
-        : '未出分'
-    }));
+    const studentMap = {};
+    (this.data.students || []).forEach((student) => {
+      studentMap[student.id] = student;
+    });
+    const essays = (batch.essays || []).map((essay) => {
+      const student = studentMap[essay.studentId];
+      return Object.assign({}, essay, {
+        statusText: statusText(essay),
+        scoreText: effectiveResult(essay)
+          ? `${effectiveResult(essay).score} 分`
+          : '未出分',
+        studentText: student
+          ? `${student.name}${student.seatNo ? `（${student.seatNo} 号）` : ''}`
+          : '未绑定学生',
+        studentBound: !!student
+      });
+    });
     const graded = essays.filter((essay) => essay.status === 'done' || essay.status === 'error').length;
     const percent = job.total ? Math.min(100, Math.round(((job.completed || 0) / job.total) * 100)) : essays.length
       ? Math.round((graded / essays.length) * 100)
@@ -77,6 +107,7 @@ Page({
       error: '',
       batch,
       essays,
+      stats: batchStats(essays),
       gradeState: job.state || 'idle',
       gradePercent: percent,
       gradeText: job.state === 'running'
@@ -227,6 +258,90 @@ Page({
     });
   },
 
+  /* ---------- 绑定学生 ---------- */
+
+  openBind(event) {
+    const essayId = event.currentTarget.dataset.id;
+    const essay = this.data.essays.find((item) => item.id === essayId);
+    if (!essay) return;
+    const classId = this.data.batch && this.data.batch.classId;
+    const list = (this.data.students || [])
+      .filter((student) => !classId || student.classId === classId)
+      .map((student) => ({
+        id: student.id,
+        name: student.name,
+        seatNo: student.seatNo || '',
+        bound: essay.studentId === student.id
+      }));
+    this.setData({
+      bindSheet: {
+        visible: true,
+        essayId,
+        essayNo: essay.no,
+        list
+      }
+    });
+  },
+
+  closeBind() {
+    this.setData({ 'bindSheet.visible': false });
+  },
+
+  stopBubble() {},
+
+  async pickStudent(event) {
+    const { essayId, studentId } = event.currentTarget.dataset;
+    if (!essayId) return;
+    try {
+      await api.call('/api/essay/bind', {
+        batchId: this.data.id,
+        essayId,
+        studentId: studentId || ''
+      });
+      this.setData({ 'bindSheet.visible': false });
+      api.toast(studentId ? '已绑定' : '已取消绑定', 'success');
+      await this.load();
+    } catch (error) {
+      api.toast(error.message || '绑定失败');
+    }
+  },
+
+  /* 按名单顺序绑定：学号小的学生对应序号靠前的作文。 */
+  bindByOrder() {
+    if (!this.data.essays.length) {
+      api.toast('先上传作文照片');
+      return;
+    }
+    wx.showActionSheet({
+      itemList: ['只补没绑定的作文', '全部按名单顺序重排'],
+      success: async (choice) => {
+        if (choice.tapIndex === 1) {
+          const confirmed = await new Promise((resolve) => {
+            wx.showModal({
+              title: '全部重排',
+              content: '会按名单顺序覆盖这批里所有手工绑定，继续？',
+              confirmText: '重排',
+              success: (result) => resolve(!!result.confirm),
+              fail: () => resolve(false)
+            });
+          });
+          if (!confirmed) return;
+        }
+        try {
+          const body = await api.call('/api/essay/bind-order', {
+            batchId: this.data.id,
+            mode: choice.tapIndex === 1 ? 'all' : 'fill'
+          });
+          const result = body.result || {};
+          api.toast(`已绑定 ${result.bound} 篇`, 'success');
+          await this.load();
+        } catch (error) {
+          api.toast(error.message || '绑定失败');
+        }
+      }
+    });
+  },
+
   async deleteBatch() {
     if (this.data.deleting || this.data.uploading || this.data.starting || this.data.gradeState === 'running') {
       return;
@@ -344,6 +459,41 @@ Page({
 function effectiveResult(essay) {
   if (essay.review && essay.review.confirmed) return essay.review;
   return essay.ai || null;
+}
+
+/* 批次统计：平均/最高/最低 + 档次分布，全部按本页作文现算。 */
+function batchStats(essays) {
+  const scores = [];
+  let ungraded = 0;
+  (essays || []).forEach((essay) => {
+    const result = effectiveResult(essay);
+    if (result && typeof result.score === 'number') scores.push(result.score);
+    else ungraded += 1;
+  });
+  const tiers = [0, 0, 0, 0, 0];
+  scores.forEach((score) => {
+    tiers[tierIndex(score)] += 1;
+  });
+  const avg = scores.length
+    ? Math.round((scores.reduce((sum, value) => sum + value, 0) / scores.length) * 10) / 10
+    : null;
+  return {
+    hasStats: scores.length > 0,
+    count: scores.length,
+    avg: avg === null ? '—' : avg,
+    max: scores.length ? Math.max(...scores) : '—',
+    min: scores.length ? Math.min(...scores) : '—',
+    ungraded,
+    tiers: TIERS.map((label, index) => ({ label, count: tiers[index] }))
+  };
+}
+
+function tierIndex(score) {
+  if (score >= 21) return 0;
+  if (score >= 16) return 1;
+  if (score >= 11) return 2;
+  if (score >= 6) return 3;
+  return 4;
 }
 
 function statusText(essay) {

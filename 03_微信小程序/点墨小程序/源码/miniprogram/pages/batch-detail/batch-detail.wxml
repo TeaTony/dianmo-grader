@@ -66,9 +66,38 @@
       </button>
     </view>
 
+    <view wx:if="{{stats.hasStats}}" class="card stats-card">
+      <view class="row-between">
+        <view class="stat-main">
+          <view class="stat-avg">{{stats.avg}}</view>
+          <view class="muted small">本批平均分（{{stats.count}} 篇已出分）</view>
+        </view>
+        <view class="stat-side">
+          <text class="pill">最高 {{stats.max}}</text>
+          <text class="pill">最低 {{stats.min}}</text>
+        </view>
+      </view>
+      <view class="tier-line">
+        <text
+          wx:for="{{stats.tiers}}"
+          wx:for-item="tier"
+          wx:key="label"
+          class="tier-chip {{tier.count ? 'tier-chip-on' : ''}}"
+        >{{tier.label}} {{tier.count}}</text>
+        <text wx:if="{{stats.ungraded}}" class="tier-chip">未出分 {{stats.ungraded}}</text>
+      </view>
+    </view>
+
     <view class="section-head">
       <view class="title">作文列表</view>
-      <button class="export-link" bindtap="exportCsv">导出成绩表</button>
+      <view class="head-buttons">
+        <button
+          wx:if="{{batch.classId}}"
+          class="export-link order-link"
+          bindtap="bindByOrder"
+        >按名单绑定</button>
+        <button class="export-link" bindtap="exportCsv">导出成绩表</button>
+      </view>
     </view>
 
     <view wx:if="{{!essays.length}}" class="card empty">
@@ -93,6 +122,11 @@
           </text>
           <text class="ai-note">AI 初评</text>
         </view>
+        <view
+          class="student-tag {{item.studentBound ? 'student-on' : ''}}"
+          data-id="{{item.id}}"
+          catchtap="openBind"
+        >{{item.studentBound ? item.studentText : '点击绑定学生'}}</view>
       </view>
       <view class="score-box">
         <view class="score">{{item.scoreText}}</view>
@@ -116,4 +150,42 @@
   </block>
 
   <canvas type="2d" id="cropCanvas" class="crop-canvas"></canvas>
+
+  <view wx:if="{{bindSheet.visible}}" class="sheet-mask" bindtap="closeBind">
+    <view class="sheet" catchtap="stopBubble">
+      <view class="sheet-title">「{{bindSheet.essayNo}} 号」绑定学生</view>
+      <view class="sheet-body bind-list">
+        <view wx:if="{{!bindSheet.list.length}}" class="empty">
+          这个班还没有名单。去「班级与学生」建名单后再绑定。
+        </view>
+        <scroll-view scroll-y class="bind-scroll">
+          <view
+            wx:for="{{bindSheet.list}}"
+            wx:key="id"
+            class="student-row"
+            data-essay-id="{{bindSheet.essayId}}"
+            data-student-id="{{item.id}}"
+            bindtap="pickStudent"
+          >
+            <view class="seat-no">{{item.seatNo || '—'}}</view>
+            <view class="grow">
+              <view class="student-name">{{item.name}}</view>
+            </view>
+            <text wx:if="{{item.bound}}" class="pill ok">本篇</text>
+          </view>
+          <view
+            class="student-row unbind-row"
+            data-essay-id="{{bindSheet.essayId}}"
+            data-student-id=""
+            bindtap="pickStudent"
+          >
+            <view class="grow unbind-text">取消绑定这篇</view>
+          </view>
+        </scroll-view>
+      </view>
+      <view class="sheet-actions">
+        <button class="btn-ghost" bindtap="closeBind">关闭</button>
+      </view>
+    </view>
+  </view>
 </view>

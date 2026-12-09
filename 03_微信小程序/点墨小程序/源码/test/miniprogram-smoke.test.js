@@ -26,7 +26,7 @@ global.App = (definition) => { app = definition; };
 global.getApp = () => app;
 global.Page = (definition) => { pages.push(definition); };
 
-test('小程序脚本可以加载并注册四个页面', () => {
+test('小程序脚本可以加载并注册七个页面', () => {
   require('../miniprogram/app');
   assert.ok(app);
   require('../miniprogram/pages/index/index');
@@ -36,8 +36,14 @@ test('小程序脚本可以加载并注册四个页面', () => {
   batchDetailPage = pages[2];
   require('../miniprogram/pages/essay-detail/essay-detail');
   essayDetailPage = pages[3];
-  assert.equal(pages.length, 4);
+  require('../miniprogram/pages/classes/classes');
+  require('../miniprogram/pages/class-detail/class-detail');
+  require('../miniprogram/pages/student-profile/student-profile');
+  assert.equal(pages.length, 7);
   assert.ok(essayDetailPage);
+  assert.ok(pages[4].load, '班级页应可加载');
+  assert.ok(pages[5].load, '班级名单页应可加载');
+  assert.ok(pages[6].load, '学生档案页应可加载');
 });
 
 test('批改痕迹叠加在学生原文上且保留原文顺序', () => {

@@ -142,6 +142,13 @@
   line-height: 1.55;
 }
 
+.student-line {
+  margin-top: 12rpx;
+  color: var(--blue);
+  font-size: 22rpx;
+  font-weight: 650;
+}
+
 /* ===== 吸顶标签栏 ===== */
 
 .tab-sticky {

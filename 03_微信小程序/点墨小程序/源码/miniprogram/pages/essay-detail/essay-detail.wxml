@@ -46,6 +46,7 @@
       </view>
 
       <view class="score-note">总分为内容、语言、结构、书写四项自动合计。改任一项，总分跟着变；文字也可直接修改，保存后同步到成绩表和学生报告</view>
+      <view wx:if="{{studentText}}" class="student-line">本篇学生：{{studentText}}（绑定在批改列表里改）</view>
     </view>
 
     <view class="card">

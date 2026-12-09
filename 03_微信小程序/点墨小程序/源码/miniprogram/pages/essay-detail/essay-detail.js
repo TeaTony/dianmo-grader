@@ -24,6 +24,7 @@ Page({
     coveredCount: 0,
     batch: null,
     essay: null,
+    studentText: '',
     result: null,
     annotatedHtml: '',
     reviewed: false,
@@ -82,6 +83,11 @@ Page({
       const body = await api.get('/api/batch/get', { id: this.data.batchId });
       const essay = (body.batch.essays || []).find((item) => item.id === this.data.essayId);
       if (!essay) throw new Error('作文记录不存在');
+      // 已绑定的学生只做展示，不参与 AI 批改
+      const bound = (body.students || []).find((item) => item.id === essay.studentId);
+      const studentText = bound
+        ? `${bound.name}${bound.seatNo ? `（${bound.seatNo} 号）` : ''}`
+        : '';
       const reviewed = !!(essay.review && essay.review.confirmed);
       const result = reviewed ? essay.review : essay.ai;
       const dimensions = (result && result.dimensions) || {};
@@ -117,6 +123,7 @@ Page({
         loading: false,
         batch: body.batch,
         essay,
+        studentText,
         result,
         annotatedHtml: buildAnnotatedEssayHtml(transcription, errors),
         reviewed,
@@ -150,7 +157,9 @@ Page({
           errors
         }
       }, () => this.syncEssayEditor());
-      wx.setNavigationBarTitle({ title: `${essay.no} 号作文` });
+      wx.setNavigationBarTitle({
+        title: studentText ? `${essay.no} 号 · ${studentText}` : `${essay.no} 号作文`
+      });
       this.annoSource = essay;
       this.applyAnnotateFromEssay(essay);
       this.ensureAnnoImage(essay);

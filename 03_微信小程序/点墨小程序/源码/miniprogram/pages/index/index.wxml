@@ -51,6 +51,14 @@
   </view>
 
   <block wx:else>
+    <view class="card roster-entry" bindtap="goClasses">
+      <view class="grow">
+        <view class="roster-title">班级与学生</view>
+        <view class="muted small">名单、班级统计、学生个人档案</view>
+      </view>
+      <view class="chevron">›</view>
+    </view>
+
     <view class="section-head">
       <view>
         <view class="title">批改任务</view>

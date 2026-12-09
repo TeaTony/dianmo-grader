@@ -82,6 +82,11 @@ Page({
     wx.navigateTo({ url: '/pages/batch-create/batch-create' });
   },
 
+  goClasses() {
+    if (!api.ensureLoaded()) return;
+    wx.navigateTo({ url: '/pages/classes/classes' });
+  },
+
   openBatch(event) {
     const id = event.currentTarget.dataset.id;
     if (!id) return;

@@ -74,10 +74,12 @@ function batchSummary(batch) {
 
 async function createBatch(store, ownerKey, body) {
   return store.mutate(ownerKey, (workspace) => {
+    const klass = resolveClass(workspace, body.classId);
     const batch = {
       id: uid('b_'),
       title: cleanText(body.title, 2000) || '未命名作文题',
-      className: cleanText(body.className, 80),
+      classId: klass ? klass.id : '',
+      className: klass ? klass.name : cleanText(body.className, 80),
       wordLimit: cleanText(body.wordLimit, 80),
       format: cleanText(body.format, 80),
       points: stringArray(body.points, 20, 1000),
@@ -95,6 +97,15 @@ async function createBatch(store, ownerKey, body) {
   });
 }
 
+/* 批次与名单里的班级挂钩：classId 有值时必须真实存在，班级名做展示快照。 */
+function resolveClass(workspace, classId) {
+  const id = cleanText(classId, 80);
+  if (!id) return null;
+  const klass = workspace.classes.find((item) => item.id === id);
+  if (!klass) throw Object.assign(new Error('所选班级不存在，请重新选择'), { status: 400 });
+  return klass;
+}
+
 async function getBatch(store, ownerKey, batchId) {
   const workspace = await store.read(ownerKey);
   const batch = findBatch(workspace, batchId);
@@ -107,7 +118,13 @@ async function updateBatch(store, ownerKey, body) {
     const batch = findBatch(workspace, body.id);
     if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
     if (body.title !== undefined) batch.title = cleanText(body.title, 2000) || '未命名作文题';
-    if (body.className !== undefined) batch.className = cleanText(body.className, 80);
+    if (body.classId !== undefined) {
+      const klass = resolveClass(workspace, body.classId);
+      batch.classId = klass ? klass.id : '';
+      batch.className = klass ? klass.name : '';
+    } else if (body.className !== undefined) {
+      batch.className = cleanText(body.className, 80);
+    }
     if (body.wordLimit !== undefined) batch.wordLimit = cleanText(body.wordLimit, 80);
     if (body.format !== undefined) batch.format = cleanText(body.format, 80);
     if (body.points !== undefined) {
@@ -154,6 +171,7 @@ async function registerEssay(store, ownerKey, body) {
     const essay = {
       id: uid('e_'),
       no: nextNo,
+      studentId: '',
       fileId,
       cloudPath,
       imageUrl: cleanText(body.imageUrl, 4000),
@@ -548,17 +566,94 @@ async function deleteEssay(store, ownerKey, body) {
   });
 }
 
+/* 绑定 / 解绑一篇作文：studentId 为空串表示解绑。
+   学生身份只是元数据，不进入 AI 批改（评分提示词只用题目、要点和编号）。 */
+async function bindEssay(store, ownerKey, body) {
+  return store.mutate(ownerKey, (workspace) => {
+    const batch = findBatch(workspace, body.batchId);
+    if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
+    const essay = batch.essays.find((item) => item.id === body.essayId);
+    if (!essay) throw Object.assign(new Error('作文记录不存在'), { status: 404 });
+    const studentId = cleanText(body.studentId, 80);
+    if (studentId && !workspace.students.some((item) => item.id === studentId)) {
+      throw Object.assign(new Error('学生不存在，请刷新名单后重试'), { status: 400 });
+    }
+    essay.studentId = studentId;
+    return { essay: publicBatch(essay) };
+  });
+}
+
+/* 按名单顺序绑定：学号小的学生对应序号靠前的作文。
+   mode 'fill' 只补没有绑定的作文；'all' 全部重排（会覆盖手工调整）。 */
+async function bindBatchByOrder(store, ownerKey, body) {
+  return store.mutate(ownerKey, (workspace) => {
+    const batch = findBatch(workspace, body.batchId);
+    if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
+    if (!batch.classId) {
+      throw Object.assign(new Error('这个批次没有选班级，先在「改题目」里选上班级'), { status: 400 });
+    }
+    const roster = require('./roster');
+    const students = roster
+      .sortStudents(workspace.students.filter((item) => item.classId === batch.classId))
+      .slice(0, 500);
+    if (!students.length) {
+      throw Object.assign(new Error('该班名单是空的，先去「班级与学生」导入名单'), { status: 400 });
+    }
+    const essays = (batch.essays || []).slice().sort((a, b) => (Number(a.no) || 0) - (Number(b.no) || 0));
+    // fill 与 all 都按整批顺序对号：第 i 篇作文对应名单第 i 个学生。
+    // fill 只写没有绑定的作文，已手工调整过的保持不动。
+    const fillOnly = body.mode !== 'all';
+    let bound = 0;
+    essays.forEach((essay, index) => {
+      if (fillOnly && essay.studentId) return;
+      if (index >= students.length) return;
+      essay.studentId = students[index].id;
+      bound += 1;
+    });
+    // 统计按操作后的真实状态算：还剩几篇没绑、几个学生没分到作文
+    const essaysWithoutStudent = essays.filter((essay) => !essay.studentId).length;
+    const usedStudents = new Set(
+      essays.map((essay) => essay.studentId).filter(Boolean)
+    );
+    return {
+      bound,
+      essaysWithoutStudent,
+      studentsWithoutEssay: students.length - usedStudents.size
+    };
+  });
+}
+
+/* 导出时按作文上的 studentId 查名单；旧数据没绑定就留空列。 */
+async function studentsMapOf(store, ownerKey) {
+  const { listRoster } = require('./roster');
+  const workspace = await store.read(ownerKey);
+  const map = new Map();
+  workspace.students.forEach((student) => {
+    const klass = workspace.classes.find((item) => item.id === student.classId);
+    map.set(student.id, {
+      name: student.name,
+      seatNo: student.seatNo || '',
+      className: klass ? klass.name : ''
+    });
+  });
+  return map;
+}
+
 async function exportCsv(store, ownerKey, batchId) {
   const batch = await getBatch(store, ownerKey, batchId);
+  const students = await studentsMapOf(store, ownerKey);
   const rows = [[
-    '编号', '最终得分', '档次', '内容', '语言', '结构', '书写',
+    '编号', '姓名', '学号', '最终得分', '档次', '内容', '语言', '结构', '书写',
     '四维合计', '词数', '核心问题', '改进建议', '复查状态'
   ]];
   batch.essays.forEach((essay) => {
     const result = effectiveResult(essay) || {};
     const dimensions = result.dimensions || {};
+    const student = students.get(essay.studentId) || {};
     rows.push([
       `${essay.no} 号`,
+      student.name || '',
+      student.seatNo || '',
       result.score === undefined ? '' : result.score,
       result.tier || '',
       dimensions.content === undefined ? '' : dimensions.content,
@@ -582,7 +677,8 @@ async function exportCsv(store, ownerKey, batchId) {
 
 async function exportDocx(store, ownerKey, batchId) {
   const batch = await getBatch(store, ownerKey, batchId);
-  const buffer = buildReportDocx(batch, batch.essays || []);
+  const students = await studentsMapOf(store, ownerKey);
+  const buffer = buildReportDocx(batch, batch.essays || [], students);
   if (buffer.length > 700 * 1024) {
     throw Object.assign(new Error('本批报告较大，请减少一次导出的作文数量后重试'), { status: 413 });
   }
@@ -613,6 +709,8 @@ module.exports = {
   locateEssayAnnotations,
   saveEssayAnnotations,
   deleteEssay,
+  bindEssay,
+  bindBatchByOrder,
   exportCsv,
   exportDocx
 };
