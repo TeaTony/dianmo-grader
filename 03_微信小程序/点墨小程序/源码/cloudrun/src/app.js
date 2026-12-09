@@ -159,6 +159,11 @@ function createHandler(store) {
         return sendJson(res, 200, { ok: true, batch });
       }
 
+      if (url.pathname === '/api/grade/refresh' && req.method === 'POST') {
+        const refreshed = await domain.refreshGradeUrls(store, auth.ownerKey, body.batchId, body.imageUrls || {});
+        return sendJson(res, 200, { ok: true, updated: refreshed.updated });
+      }
+
       if (url.pathname === '/api/grade/status' && req.method === 'GET') {
         const batch = await domain.getGradeStatus(store, auth.ownerKey, url.searchParams.get('batchId'));
         return sendJson(res, 200, { ok: true, batch });

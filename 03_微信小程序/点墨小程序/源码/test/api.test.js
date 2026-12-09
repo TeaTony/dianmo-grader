@@ -327,3 +327,42 @@ test('删除批次返回待清理的云文件', async () => {
   const state = await request('GET', '/api/state');
   assert.ok(!state.body.batches.some((batch) => batch.id === batchId));
 });
+
+test('批改中续期只更新排队中的作文图片链接', async () => {
+  const domain = require('../cloudrun/src/domain');
+  const workspace = {
+    batches: [{
+      id: 'b_refresh',
+      gradeJob: { state: 'running' },
+      essays: [
+        { id: 'e1', status: 'queued', imageUrl: 'https://old/1.jpg' },
+        { id: 'e2', status: 'grading', imageUrl: 'https://old/2.jpg' },
+        { id: 'e3', status: 'queued', imageUrl: 'https://old/3.jpg' }
+      ]
+    }]
+  };
+  const store = { mutate: async (_key, mutator) => ({ result: await mutator(workspace) }) };
+  const result = await domain.refreshGradeUrls(store, 'owner', 'b_refresh', {
+    e1: 'https://new/1.jpg',
+    e2: 'https://new/2.jpg',
+    e3: 'https://new/3.jpg'
+  });
+  assert.equal(result.updated, 2);
+  assert.equal(workspace.batches[0].essays[0].imageUrl, 'https://new/1.jpg');
+  assert.equal(workspace.batches[0].essays[1].imageUrl, 'https://old/2.jpg');
+  assert.equal(workspace.batches[0].essays[2].imageUrl, 'https://new/3.jpg');
+});
+
+test('批改没有在跑时续期接口不写入', async () => {
+  const created = await request('POST', '/api/batch/create', {
+    title: '续期测试批次',
+    points: ['测试要点']
+  });
+  assert.equal(created.status, 200);
+  const refreshed = await request('POST', '/api/grade/refresh', {
+    batchId: created.body.batch.id,
+    imageUrls: { e1: 'https://new/1.jpg' }
+  });
+  assert.equal(refreshed.status, 200);
+  assert.equal(refreshed.body.updated, 0);
+});

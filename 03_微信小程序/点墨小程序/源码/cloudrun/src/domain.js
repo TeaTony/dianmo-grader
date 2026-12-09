@@ -307,6 +307,26 @@ async function getGradeStatus(store, ownerKey, batchId) {
   return publicBatch(batch);
 }
 
+/* 批改串行，60 篇可能跑满临时链接的 1 小时有效期。
+   小程序在进度轮询时给还没开始的作文续一次图片链接。 */
+async function refreshGradeUrls(store, ownerKey, batchId, imageUrls) {
+  const mutation = await store.mutate(ownerKey, (workspace) => {
+    const batch = findBatch(workspace, batchId);
+    if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
+    if (!batch.gradeJob || batch.gradeJob.state !== 'running') return { updated: 0 };
+    let updated = 0;
+    batch.essays.forEach((essay) => {
+      if (essay.status !== 'queued') return;
+      const url = imageUrls && imageUrls[essay.id];
+      if (!url) return;
+      essay.imageUrl = cleanText(url, 4000);
+      updated += 1;
+    });
+    return { updated };
+  });
+  return mutation.result;
+}
+
 /* 批改完成后的自动定位串行排队，避免一个批次里多张图并发请求 AI。 */
 let annotateChain = Promise.resolve();
 
@@ -588,6 +608,7 @@ module.exports = {
   registerEssay,
   startGrade,
   getGradeStatus,
+  refreshGradeUrls,
   saveReview,
   locateEssayAnnotations,
   saveEssayAnnotations,

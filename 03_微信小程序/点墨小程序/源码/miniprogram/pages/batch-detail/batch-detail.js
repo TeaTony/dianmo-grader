@@ -3,6 +3,10 @@ const { deleteBatchConfirmed } = require('../../utils/batch-actions');
 const { cropEssayImage } = require('../../utils/image');
 const { chooseImages } = require('../../utils/media');
 
+const MAX_ESSAYS = 60;
+const PICK_ONCE = 20;
+const URL_REFRESH_INTERVAL = 15 * 60 * 1000;
+
 Page({
   data: {
     id: '',
@@ -10,6 +14,7 @@ Page({
     error: '',
     batch: null,
     essays: [],
+    picked: [],
     uploading: false,
     uploadText: '',
     starting: false,
@@ -82,10 +87,28 @@ Page({
 
   async chooseEssays() {
     if (!api.ensureLoaded() || this.data.uploading) return;
+    const picked = this.data.picked || [];
+    const remain = MAX_ESSAYS - this.data.essays.length - picked.length;
+    if (remain <= 0) {
+      api.toast(`每批最多 ${MAX_ESSAYS} 篇`);
+      return;
+    }
     try {
-      const files = await chooseImages(9);
+      const files = await chooseImages(Math.min(PICK_ONCE, remain));
       if (!files.length) return;
-      this.setData({ uploading: true });
+      this.setData({ picked: picked.concat(files) });
+    } catch (error) {
+      api.toast(error.message || error.errMsg || '选择照片失败');
+    }
+  },
+
+  async uploadPicked() {
+    if (this.data.uploading) return;
+    const files = this.data.picked || [];
+    if (!files.length) return;
+    this.setData({ uploading: true });
+    let done = 0;
+    try {
       for (let index = 0; index < files.length; index += 1) {
         this.setData({ uploadText: `正在上传 ${index + 1} / ${files.length}` });
         const cropped = await cropEssayImage(this, files[index].tempFilePath);
@@ -106,14 +129,17 @@ Page({
           fileName: files[index].tempFilePath.split('/').pop() || '',
           crop: cropped.crop
         });
+        done += 1;
       }
-      this.setData({ uploading: false, uploadText: '' });
-      api.toast(`已上传 ${files.length} 篇`, 'success');
-      await this.load();
     } catch (error) {
-      this.setData({ uploading: false, uploadText: '' });
+      // 已登记的作文保留，未上传的继续留在列表里，方便直接重试
+      this.setData({ picked: files.slice(done), uploading: false, uploadText: '' });
       api.toast(error.message || error.errMsg || '上传失败');
+      return;
     }
+    this.setData({ picked: [], uploading: false, uploadText: '' });
+    api.toast(`已上传 ${done} 篇`, 'success');
+    await this.load();
   },
 
   async startGrade() {
@@ -135,6 +161,7 @@ Page({
         imageUrls
       });
       this.setData({ starting: false, gradeState: 'running' });
+      this.urlRefreshedAt = Date.now();
       this.schedulePoll(100);
     } catch (error) {
       this.setData({ starting: false });
@@ -157,6 +184,7 @@ Page({
       const body = await api.get('/api/grade/status', { batchId: this.data.id });
       this.applyBatch(body.batch);
       if (body.batch.gradeJob && body.batch.gradeJob.state === 'running') {
+        this.refreshQueuedUrls(body.batch).catch(() => {});
         this.schedulePoll();
       } else {
         this.stopPolling();
@@ -167,6 +195,28 @@ Page({
     } catch (error) {
       this.setData({ gradeText: '进度连接失败，稍后自动重试' });
       this.schedulePoll(4000);
+    }
+  },
+
+  // 临时图片链接 1 小时过期。60 篇串行批改可能跑满一小时，
+  // 所以批改期间给还没开始的作文续一次链接。
+  async refreshQueuedUrls(batch) {
+    const queued = (batch.essays || []).filter((essay) => essay.status === 'queued' && essay.fileId);
+    if (!queued.length) return;
+    const now = Date.now();
+    if (this.urlRefreshedAt && now - this.urlRefreshedAt < URL_REFRESH_INTERVAL) return;
+    this.urlRefreshedAt = now;
+    try {
+      const map = await api.getTempUrls(queued.map((essay) => essay.fileId));
+      const imageUrls = {};
+      queued.forEach((essay) => {
+        if (map[essay.fileId]) imageUrls[essay.id] = map[essay.fileId];
+      });
+      if (Object.keys(imageUrls).length) {
+        await api.call('/api/grade/refresh', { batchId: this.data.id, imageUrls });
+      }
+    } catch (_) {
+      // 续期失败不打断进度轮询，下一轮会再试
     }
   },
 

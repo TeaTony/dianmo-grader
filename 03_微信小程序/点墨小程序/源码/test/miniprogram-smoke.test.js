@@ -235,7 +235,7 @@ test('上传作文登记时同时回传 cloudPath', async () => {
   global.wx.showToast = () => {};
 
   const page = Object.assign({}, batchDetailPage, {
-    data: { id: 'b_test', uploading: false },
+    data: { id: 'b_test', essays: [], picked: [], uploading: false },
     setData(patch) {
       Object.assign(this.data, patch);
     }
@@ -243,6 +243,8 @@ test('上传作文登记时同时回传 cloudPath', async () => {
 
   try {
     await page.chooseEssays();
+    assert.equal(page.data.picked.length, 1, '选择后先进入待上传列表');
+    await page.uploadPicked();
   } finally {
     app.call = originalCall;
     app.globalData.configured = originalConfigured;
@@ -252,6 +254,58 @@ test('上传作文登记时同时回传 cloudPath', async () => {
   assert.ok(register, '应当调用作文登记接口');
   assert.equal(register.data.fileId, fileId);
   assert.equal(register.data.cloudPath, cloudPath);
+});
+
+test('选择照片单次最多 20 张，取消时不再重开相册', async () => {
+  const { chooseImages } = require('../miniprogram/utils/media');
+  const originalMedia = global.wx.chooseMedia;
+  const originalImage = global.wx.chooseImage;
+  let mediaCount = 0;
+  let legacyCalls = 0;
+  global.wx.chooseMedia = async ({ count }) => {
+    mediaCount = count;
+    return { tempFiles: [] };
+  };
+  global.wx.chooseImage = async () => {
+    legacyCalls += 1;
+    return { tempFiles: [] };
+  };
+  try {
+    await chooseImages(60);
+    assert.equal(mediaCount, 20);
+    global.wx.chooseMedia = async () => {
+      throw { errMsg: 'chooseMedia:fail cancel' };
+    };
+    assert.deepEqual(await chooseImages(20), []);
+    assert.equal(legacyCalls, 0);
+  } finally {
+    global.wx.chooseMedia = originalMedia;
+    global.wx.chooseImage = originalImage;
+  }
+});
+
+test('取临时链接超过 50 个时自动分片', async () => {
+  const api = require('../miniprogram/utils/api');
+  const original = global.wx.cloud.getTempFileURL;
+  const sizes = [];
+  global.wx.cloud.getTempFileURL = async ({ fileList }) => {
+    sizes.push(fileList.length);
+    return {
+      fileList: fileList.map((item) => ({
+        status: 0,
+        fileID: item.fileID,
+        tempFileURL: `https://example.myqcloud.com/${item.fileID.split('/').pop()}`
+      }))
+    };
+  };
+  try {
+    const ids = Array.from({ length: 60 }, (_, index) => `cloud://env/dianmo/f${index}.jpg`);
+    const map = await api.getTempUrls(ids);
+    assert.deepEqual(sizes, [50, 10]);
+    assert.equal(Object.keys(map).length, 60);
+  } finally {
+    global.wx.cloud.getTempFileURL = original;
+  }
 });
 
 test('读取请求遇到冷启动系统错误后会自动重试一次', async () => {

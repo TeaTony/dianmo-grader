@@ -1,0 +1,209 @@
+.batch-head {
+  background:
+    radial-gradient(circle at 92% 4%, rgba(249, 115, 22, 0.12), transparent 32%),
+    #fff;
+}
+
+.meta-line {
+  margin-top: 8rpx;
+}
+
+.points-box {
+  margin-top: 24rpx;
+  padding: 20rpx 22rpx;
+  border-radius: 20rpx;
+  background: #f8fafd;
+}
+
+.points-title {
+  margin-bottom: 8rpx;
+  color: var(--ink-2);
+  font-weight: 700;
+}
+
+.point-line {
+  display: flex;
+  gap: 12rpx;
+  padding: 8rpx 0;
+  color: var(--ink-2);
+  font-size: 25rpx;
+}
+
+.point-index {
+  width: 32rpx;
+  height: 32rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-top: 3rpx;
+  border-radius: 10rpx;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 20rpx;
+  font-weight: 750;
+}
+
+.progress-card {
+  margin-top: 22rpx;
+}
+
+.grade-progress {
+  margin-top: 20rpx;
+}
+
+.progress-hint {
+  margin-top: 12rpx;
+}
+
+.picked-box {
+  margin-top: 22rpx;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16rpx;
+  margin-top: 22rpx;
+}
+
+.action-btn {
+  padding: 21rpx 12rpx;
+  font-size: 25rpx;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 40rpx 4rpx 18rpx;
+}
+
+.export-link {
+  padding: 0;
+  background: transparent;
+  color: var(--blue);
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+
+.essay-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 18rpx;
+  margin-top: 16rpx;
+}
+
+.essay-no {
+  width: 54rpx;
+  height: 54rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 17rpx;
+  background: var(--blue);
+  color: #fff;
+  font-size: 23rpx;
+  font-weight: 750;
+}
+
+.essay-title {
+  overflow: hidden;
+  font-size: 28rpx;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.essay-line {
+  overflow: hidden;
+  margin-top: 4rpx;
+  color: var(--ink-3);
+  font-size: 22rpx;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.essay-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8rpx;
+  margin-top: 12rpx;
+}
+
+.score-box {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+  flex: none;
+}
+
+.score {
+  color: var(--ink-2);
+  font-size: 23rpx;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chevron {
+  color: #b3bfd0;
+  font-size: 38rpx;
+}
+
+.empty-title {
+  margin-bottom: 8rpx;
+  color: var(--ink);
+  font-size: 29rpx;
+  font-weight: 700;
+}
+
+.error-text {
+  margin-top: 12rpx;
+}
+
+.privacy-foot {
+  padding: 34rpx 10rpx 0;
+  color: var(--ink-3);
+  font-size: 22rpx;
+  text-align: center;
+}
+
+.danger-zone {
+  margin-top: 42rpx;
+  padding: 26rpx;
+  border: 1rpx solid #f0caca;
+  border-radius: 24rpx;
+  background: #fffafa;
+}
+
+.delete-batch-btn {
+  width: 100%;
+  margin: 0;
+  border: 1rpx solid #efc3c3;
+  border-radius: 18rpx;
+  background: #fff;
+  color: #b42323;
+  font-size: 25rpx;
+}
+
+.delete-batch-btn::after {
+  border: 0;
+}
+
+.danger-note {
+  margin-top: 14rpx;
+  color: #956060;
+  font-size: 21rpx;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.crop-canvas {
+  position: fixed;
+  left: -10000px;
+  top: -10000px;
+  width: 2rpx;
+  height: 2rpx;
+  pointer-events: none;
+}

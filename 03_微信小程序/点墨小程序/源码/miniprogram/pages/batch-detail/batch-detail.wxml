@@ -1,0 +1,119 @@
+<view class="page">
+  <view wx:if="{{loading}}" class="card empty">正在读取批次</view>
+  <view wx:elif="{{error}}" class="card">
+    <view class="section-title">读取失败</view>
+    <view class="muted error-text">{{error}}</view>
+  </view>
+
+  <block wx:else>
+    <view class="card batch-head">
+      <view class="row-between">
+        <view class="grow">
+          <view class="title">{{batch.title}}</view>
+          <view class="muted small meta-line">
+            {{batch.className || '未填班级'}}
+            <text wx:if="{{batch.wordLimit}}"> · {{batch.wordLimit}}</text>
+            <text wx:if="{{batch.format}}"> · {{batch.format}}</text>
+          </view>
+        </view>
+        <view class="pill">{{essays.length}} 篇</view>
+      </view>
+
+      <view class="points-box">
+        <view class="small points-title">本题核心要点</view>
+        <view wx:for="{{batch.points}}" wx:key="index" class="point-line">
+          <text class="point-index">{{index + 1}}</text>
+          <text class="grow">{{item}}</text>
+        </view>
+      </view>
+    </view>
+
+    <view wx:if="{{gradeState === 'running' || gradeText}}" class="card progress-card">
+      <view class="row-between">
+        <view class="section-title">{{gradeText}}</view>
+        <text class="muted small">{{gradePercent}}%</text>
+      </view>
+      <view class="progress grade-progress">
+        <view class="progress-inner" style="width: {{gradePercent}}%"></view>
+      </view>
+      <view class="muted small progress-hint">可以留在本页查看进度。切到后台后，重新进入会继续显示。</view>
+    </view>
+
+    <view wx:if="{{picked.length}}" class="card picked-box">
+      <view class="row-between">
+        <view class="grow">
+          <view class="small">已选 {{picked.length}} 篇，还可添加 {{60 - essays.length - picked.length}} 篇</view>
+          <view class="muted small">一页拍一篇，尽量正对拍摄</view>
+        </view>
+        <button class="export-link" disabled="{{uploading}}" bindtap="chooseEssays">继续添加</button>
+      </view>
+    </view>
+
+    <view class="actions">
+      <button wx:if="{{!picked.length}}" class="btn-ghost action-btn" disabled="{{uploading}}" bindtap="chooseEssays">
+        ＋ 选择作文照片
+      </button>
+      <button wx:else class="btn-ghost action-btn" loading="{{uploading}}" disabled="{{uploading}}" bindtap="uploadPicked">
+        {{uploading ? uploadText : '上传已选 ' + picked.length + ' 篇'}}
+      </button>
+      <button
+        class="btn-orange action-btn"
+        loading="{{starting}}"
+        disabled="{{starting || uploading || gradeState === 'running' || !essays.length}}"
+        bindtap="startGrade"
+      >
+        开始 AI 批改
+      </button>
+    </view>
+
+    <view class="section-head">
+      <view class="title">作文列表</view>
+      <button class="export-link" bindtap="exportCsv">导出成绩表</button>
+    </view>
+
+    <view wx:if="{{!essays.length}}" class="card empty">
+      <view class="empty-title">先上传作文照片</view>
+      <view class="small">每批最多 60 篇，可分几次添加，一页拍一篇，尽量正对拍摄。</view>
+    </view>
+
+    <view
+      wx:for="{{essays}}"
+      wx:key="id"
+      class="card essay-card"
+      data-id="{{item.id}}"
+      bindtap="openEssay"
+    >
+      <view class="essay-no">{{item.no}}</view>
+      <view class="grow">
+        <view class="essay-title">{{item.identifier.title || '待识别作文'}}</view>
+        <view class="essay-line">{{item.identifier.firstSentence || item.aiError || '尚未批改'}}</view>
+        <view class="essay-tags">
+          <text class="pill {{item.status === 'done' || item.reviewed ? 'ok' : (item.status === 'error' ? 'danger' : '')}}">
+            {{item.statusText}}
+          </text>
+          <text class="ai-note">AI 初评</text>
+        </view>
+      </view>
+      <view class="score-box">
+        <view class="score">{{item.scoreText}}</view>
+        <view class="chevron">›</view>
+      </view>
+    </view>
+
+    <view class="privacy-foot">
+      点墨只把作文正文图发送给 AI。姓名、班级、考号不参与普通批改。
+    </view>
+
+    <view class="danger-zone">
+      <button
+        class="delete-batch-btn"
+        loading="{{deleting}}"
+        disabled="{{deleting || uploading || starting || gradeState === 'running'}}"
+        bindtap="deleteBatch"
+      >删除批次</button>
+      <view class="danger-note">批改记录和云端作文图片会一并删除，无法恢复。</view>
+    </view>
+  </block>
+
+  <canvas type="2d" id="cropCanvas" class="crop-canvas"></canvas>
+</view>
