@@ -1,7 +1,15 @@
 const api = require('../../utils/api');
-const { buildAnnotatedEssayHtml } = require('../../utils/essay-annotations');
+const { buildAnnotatedEssayHtml, buildErrorContext } = require('../../utils/essay-annotations');
 
 const TIERS = ['一档（优秀）', '二档（良好）', '三档（合格）', '四档（较差）', '五档（极差）'];
+// 总分只由四维合计得出，不再单独录入或单独生成
+const DIMENSIONS = [
+  { key: 'content', label: '内容', max: 10 },
+  { key: 'language', label: '语言', max: 10 },
+  { key: 'structure', label: '结构', max: 3 },
+  { key: 'handwriting', label: '书写', max: 2 }
+];
+const DIMENSION_KEYS = DIMENSIONS.map((item) => item.key);
 // 红框的可触摸下限（px）：AI 返回的框太小时放大到这个尺寸，否则拖不到
 const MIN_BOX_W = 24;
 const MIN_BOX_H = 16;
@@ -34,6 +42,16 @@ Page({
     annoStale: false,
     annotateError: '',
     annoItems: [],
+    errorPopup: {
+      visible: false,
+      title: '',
+      found: false,
+      hasFix: false,
+      wrong: [],
+      fixed: [],
+      type: '',
+      note: ''
+    },
     form: {
       score: '',
       content: '',
@@ -86,6 +104,15 @@ Page({
         }))
         : [];
       const transcription = String(result && result.transcription || '');
+      const dimsForm = {
+        content: dimensions.content !== undefined ? String(dimensions.content) : '',
+        language: dimensions.language !== undefined ? String(dimensions.language) : '',
+        structure: dimensions.structure !== undefined ? String(dimensions.structure) : '',
+        handwriting: dimensions.handwriting !== undefined ? String(dimensions.handwriting) : ''
+      };
+      // 总分为四维合计；旧记录维度缺失时才退回原来存的总分
+      const scoreText = sumDimensions(dimsForm) ||
+        (result && result.score !== undefined ? String(result.score) : '');
       this.setData({
         loading: false,
         batch: body.batch,
@@ -97,12 +124,22 @@ Page({
         coveredCount: pointsDetail.filter((point) => point.covered).length,
         imgReady: false,
         imageUrl: '',
+        errorPopup: {
+          visible: false,
+          title: '',
+          found: false,
+          hasFix: false,
+          wrong: [],
+          fixed: [],
+          type: '',
+          note: ''
+        },
         form: {
-          score: result && result.score !== undefined ? String(result.score) : '',
-          content: dimensions.content !== undefined ? String(dimensions.content) : '',
-          language: dimensions.language !== undefined ? String(dimensions.language) : '',
-          structure: dimensions.structure !== undefined ? String(dimensions.structure) : '',
-          handwriting: dimensions.handwriting !== undefined ? String(dimensions.handwriting) : '',
+          score: scoreText,
+          content: dimsForm.content,
+          language: dimsForm.language,
+          structure: dimsForm.structure,
+          handwriting: dimsForm.handwriting,
           comment: (result && result.comment) || '',
           problems: result && result.problems ? result.problems.join('\n') : '',
           suggestions: result && result.suggestions ? result.suggestions.join('\n') : '',
@@ -125,6 +162,18 @@ Page({
   onFieldInput(event) {
     const field = event.currentTarget.dataset.field;
     this.setData({ [`form.${field}`]: event.detail.value });
+  },
+
+  // 改任何一项维度分，总分立即按四项合计重算
+  onDimensionInput(event) {
+    const field = event.currentTarget.dataset.field;
+    if (DIMENSION_KEYS.indexOf(field) === -1) return;
+    const value = event.detail.value;
+    const next = Object.assign({}, this.data.form, { [field]: value });
+    this.setData({
+      [`form.${field}`]: value,
+      'form.score': sumDimensions(next)
+    });
   },
 
   onTierChange(event) {
@@ -320,17 +369,26 @@ Page({
     const index = Number(event.currentTarget.dataset.index);
     const error = this.data.form.errors[index];
     if (!error) return;
-    const lines = [`原文片段：${error.text || '（未填）'}`];
-    lines.push(`正确写法：${error.fix || '（无改动）'}`);
-    if (error.type) lines.push(`错误类型：${error.type}`);
-    if (error.note) lines.push(`说明：${error.note}`);
-    wx.showModal({
-      title: `纠错 ${index + 1}`,
-      content: lines.join('\n'),
-      showCancel: false,
-      confirmText: '知道了'
+    const context = buildErrorContext(this.data.form.transcription, error);
+    this.setData({
+      errorPopup: {
+        visible: true,
+        title: `纠错 ${index + 1}`,
+        found: context.found,
+        hasFix: context.hasFix,
+        wrong: context.wrong,
+        fixed: context.fixed,
+        type: error.type || '',
+        note: error.note || ''
+      }
     });
   },
+
+  closeErrorPopup() {
+    this.setData({ 'errorPopup.visible': false });
+  },
+
+  noop() {},
 
   /* ---------- 作文图片批注：调整 ---------- */
 
@@ -540,34 +598,26 @@ Page({
   async saveReview() {
     if (this.data.saving) return;
     const form = this.data.form;
-    const score = Number(form.score);
-    const dims = {
-      content: Number(form.content),
-      language: Number(form.language),
-      structure: Number(form.structure),
-      handwriting: Number(form.handwriting)
-    };
-    if (!Number.isFinite(score) || score < 0 || score > 25) {
-      api.toast('总分应为 0—25 的整数');
-      return;
-    }
-    if (Object.values(dims).some((value) => !Number.isFinite(value))) {
-      api.toast('请把四个维度分填完整');
-      return;
+    const dims = {};
+    for (const item of DIMENSIONS) {
+      const raw = String(form[item.key] === undefined || form[item.key] === null ? '' : form[item.key]).trim();
+      const value = Number(raw);
+      if (!raw || !Number.isFinite(value)) {
+        api.toast('请把四个维度分填完整');
+        return;
+      }
+      if (!Number.isInteger(value) || value < 0 || value > item.max) {
+        api.toast(`${item.label}分应为 0—${item.max} 的整数`);
+        return;
+      }
+      dims[item.key] = value;
     }
     const total = dims.content + dims.language + dims.structure + dims.handwriting;
-    if (total !== score) {
-      const confirm = await modalConfirm(
-        '分数口径不一致',
-        `四维合计为 ${total} 分，总分为 ${score} 分。仍要按当前总分保存吗？`
-      );
-      if (!confirm) return;
-    }
-    this.setData({ saving: true });
+    this.setData({ 'form.score': String(total), saving: true });
     try {
       const ai = this.data.essay.ai || {};
       const review = Object.assign({}, this.data.result || ai, {
-        score: Math.round(score),
+        score: total,
         tier: TIERS[this.data.tierIndex],
         dimensions: dims,
         comment: form.comment.trim(),
@@ -604,6 +654,8 @@ Page({
       await this.load();
     } catch (error) {
       api.toast(error.message || '保存失败');
+    } finally {
+      // 保存成功后会重新拉取数据，按钮状态也要收回来，不能一直停在“正在保存”
       this.setData({ saving: false });
     }
   }
@@ -616,6 +668,19 @@ function lines(value) {
     .filter(Boolean);
 }
 
+// 四项都是有效数字时返回合计，任一为空或非法就返回空串，页面显示“—”
+function sumDimensions(form) {
+  let total = 0;
+  for (const key of DIMENSION_KEYS) {
+    const raw = String(form[key] === undefined || form[key] === null ? '' : form[key]).trim();
+    if (!raw) return '';
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return '';
+    total += value;
+  }
+  return String(total);
+}
+
 function clamp(value, min, max) {
   return Math.max(min, Math.min(Math.max(min, max), value));
 }
@@ -626,16 +691,4 @@ function round4(value) {
 
 function boxStyle(left, top, width, height) {
   return 'left:' + left + 'px;top:' + top + 'px;width:' + width + 'px;height:' + height + 'px;';
-}
-
-function modalConfirm(title, content) {
-  return new Promise((resolve) => {
-    wx.showModal({
-      title,
-      content,
-      confirmText: '继续保存',
-      success: (res) => resolve(!!res.confirm),
-      fail: () => resolve(false)
-    });
-  });
 }

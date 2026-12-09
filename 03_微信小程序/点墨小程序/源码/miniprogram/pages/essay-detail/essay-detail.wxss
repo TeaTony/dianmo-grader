@@ -56,14 +56,11 @@
   margin-top: 4rpx;
 }
 
-.score-input {
-  width: 176rpx;
-  height: 96rpx;
-  padding: 0;
+.score-value {
   color: var(--blue);
   font-size: 76rpx;
   font-weight: 800;
-  line-height: 1;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -647,4 +644,95 @@
   font-size: 22rpx;
   font-weight: 600;
   line-height: 1.4;
+}
+
+/* ---------- 纠错详情弹窗 ---------- */
+
+.popup-mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40rpx 36rpx;
+  background: rgba(15, 23, 42, 0.5);
+}
+
+.popup-card {
+  width: 100%;
+  max-height: 82vh;
+  overflow-y: auto;
+  padding: 32rpx;
+  border-radius: 28rpx;
+  background: #fff;
+  box-shadow: 0 30rpx 80rpx -30rpx rgba(15, 23, 42, 0.6);
+}
+
+.popup-title {
+  color: var(--ink);
+  font-size: 30rpx;
+  font-weight: 750;
+}
+
+.popup-section {
+  margin-top: 20rpx;
+}
+
+.popup-label {
+  color: var(--ink-3);
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.popup-sentence {
+  margin-top: 8rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 14rpx;
+  background: #f8fafd;
+  color: var(--ink-2);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 28rpx;
+  line-height: 1.75;
+  word-break: break-word;
+}
+
+.popup-seg {
+  white-space: pre-wrap;
+}
+
+.mark-wrong {
+  color: #b91c1c;
+  background: #fee2e2;
+  border-bottom: 3rpx solid var(--danger);
+  text-decoration: line-through;
+  font-weight: 700;
+}
+
+.mark-fix {
+  color: #b91c1c;
+  background: #fee2e2;
+  border-bottom: 3rpx solid var(--danger);
+  font-weight: 700;
+}
+
+.popup-empty {
+  margin-top: 8rpx;
+  color: var(--ink-3);
+  font-size: 26rpx;
+}
+
+.popup-meta {
+  margin-top: 12rpx;
+  color: var(--ink-2);
+  font-size: 24rpx;
+  line-height: 1.6;
+}
+
+.popup-close {
+  width: 100%;
+  margin-top: 26rpx;
 }

@@ -54,6 +54,128 @@ test('批改痕迹叠加在学生原文上且保留原文顺序', () => {
   assert.match(html, /yesterday\./);
 });
 
+test('修改单项得分后总分按四维合计联动', () => {
+  const page = Object.assign({}, essayDetailPage, {
+    data: { form: { content: '6', language: '7', structure: '2', handwriting: '2', score: '17' } },
+    setData(patch) {
+      Object.keys(patch).forEach((key) => {
+        const parts = key.split('.');
+        let target = this.data;
+        for (let index = 0; index < parts.length - 1; index += 1) {
+          target = target[parts[index]];
+        }
+        target[parts[parts.length - 1]] = patch[key];
+      });
+    }
+  });
+  page.onDimensionInput({
+    currentTarget: { dataset: { field: 'language' } },
+    detail: { value: '9' }
+  });
+  assert.equal(page.data.form.language, '9');
+  assert.equal(page.data.form.score, '19');
+
+  page.onDimensionInput({
+    currentTarget: { dataset: { field: 'structure' } },
+    detail: { value: '' }
+  });
+  assert.equal(page.data.form.score, '', '维度没填全时总分显示占位符而不是残缺合计');
+});
+
+test('保存复核按四维合计落分，成功后按钮状态收回', async () => {
+  const originalCall = app.call;
+  const originalShowToast = global.wx.showToast;
+  let reviewPayload;
+  app.call = async (route, options) => {
+    if (route === '/api/review') reviewPayload = options.data.review;
+    return { ok: true };
+  };
+  global.wx.showToast = () => {};
+
+  const page = Object.assign({}, essayDetailPage, {
+    data: {
+      saving: false,
+      batchId: 'b_test',
+      essayId: 'e_test',
+      tierIndex: 1,
+      essay: { ai: {} },
+      result: { dimensions: { content: 7, language: 8, structure: 2, handwriting: 2 } },
+      form: {
+        // 总分故意填错，保存时必须按四维合计覆盖
+        score: '12',
+        content: '7',
+        language: '8',
+        structure: '2',
+        handwriting: '2',
+        comment: '',
+        problems: '',
+        suggestions: '',
+        deductions: '',
+        teacherNote: '',
+        transcription: '',
+        pointsDetail: [],
+        errors: []
+      }
+    },
+    setData(patch) {
+      Object.keys(patch).forEach((key) => {
+        const parts = key.split('.');
+        let target = this.data;
+        for (let index = 0; index < parts.length - 1; index += 1) {
+          target = target[parts[index]];
+        }
+        target[parts[parts.length - 1]] = patch[key];
+      });
+    },
+    async load() {}
+  });
+
+  try {
+    await page.saveReview();
+    assert.equal(reviewPayload.score, 19, '保存的总分应为四维合计');
+    assert.deepEqual(reviewPayload.dimensions, { content: 7, language: 8, structure: 2, handwriting: 2 });
+    assert.equal(page.data.saving, false, '保存完成后不能一直停在“正在保存”');
+  } finally {
+    app.call = originalCall;
+    global.wx.showToast = originalShowToast;
+  }
+});
+
+test('纠错弹窗标出原句错误处和改后句的改动处', () => {
+  const { buildErrorContext } = require('../miniprogram/utils/essay-annotations');
+  const context = buildErrorContext(
+    'Last Sunday I go to the park with my friend. We took many photos there.',
+    { text: 'go', fix: 'went' }
+  );
+  assert.equal(context.found, true);
+  assert.equal(context.wrong.map((segment) => segment.text).join(''), 'Last Sunday I go to the park with my friend.');
+  assert.deepEqual(
+    context.wrong.filter((segment) => segment.mark).map((segment) => segment.text),
+    ['go']
+  );
+  assert.equal(context.fixed.map((segment) => segment.text).join(''), 'Last Sunday I went to the park with my friend.');
+  assert.deepEqual(
+    context.fixed.filter((segment) => segment.mark).map((segment) => segment.text),
+    ['went']
+  );
+});
+
+test('纠错弹窗在原文找不到片段时退回片段本身', () => {
+  const { buildErrorContext } = require('../miniprogram/utils/essay-annotations');
+  const context = buildErrorContext('Another sentence.', { text: 'go school', fix: 'went to school' });
+  assert.equal(context.found, false);
+  assert.deepEqual(
+    context.wrong.map((segment) => segment.text),
+    ['go school']
+  );
+  assert.equal(context.wrong[0].mark, true);
+  assert.deepEqual(
+    context.fixed.map((segment) => segment.text),
+    ['went to school']
+  );
+  assert.equal(context.fixed[0].mark, true);
+});
+
 test('上传作文登记时同时回传 cloudPath', async () => {
   const cloudPath = 'dianmo/users/test/essay/b_test/upload.jpg';
   const fileId = `cloud://test-env.bucket/${cloudPath}`;

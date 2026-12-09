@@ -54,7 +54,80 @@ function buildAnnotatedEssayHtml(transcription, errors) {
     'line-height:1.85;color:#475569;">' + html.replace(/\n/g, '<br>') + '</div>';
 }
 
+const SENTENCE_END = /[.!?。！？]/;
+
+function findText(source, needle) {
+  let index = source.indexOf(needle);
+  if (index !== -1) return index;
+  return source.toLowerCase().indexOf(needle.toLowerCase());
+}
+
+// 取错误片段所在的整句：向前找到上一个句末或换行，向后找到下一个句末或换行
+function sentenceBounds(source, start, end, needle) {
+  let from = start;
+  while (from > 0 && !SENTENCE_END.test(source[from - 1]) && source[from - 1] !== '\n') from -= 1;
+  let to = end;
+  // 错误片段自己就带句末标点时，只取到片段结尾，不再吞掉下一句
+  if (!SENTENCE_END.test(needle) && needle.indexOf('\n') === -1) {
+    while (to < source.length && !SENTENCE_END.test(source[to]) && source[to] !== '\n') to += 1;
+    if (to < source.length && SENTENCE_END.test(source[to])) to += 1;
+  }
+  while (from < start && /\s/.test(source[from])) from += 1;
+  while (to > end && /\s/.test(source[to - 1])) to -= 1;
+  return { from, to };
+}
+
+function keySegments(segments) {
+  return segments
+    .filter((segment) => segment.text)
+    .map((segment, index) => ({
+      k: index,
+      text: segment.text,
+      mark: !!segment.mark
+    }));
+}
+
+// 生成纠错弹窗要用的两段文字：原句里标出错误处，改后句里标出改动处
+// 找不到错误片段时退回只展示片段本身
+function buildErrorContext(transcription, error) {
+  const source = String(transcription || '');
+  const wrongText = String(error && error.text || '').trim();
+  const fixText = String(error && error.fix || '').trim();
+  const hasFix = !!fixText;
+  if (!wrongText) {
+    return { found: false, hasFix: false, wrong: [], fixed: [] };
+  }
+  const start = findText(source, wrongText);
+  if (start === -1) {
+    return {
+      found: false,
+      hasFix,
+      wrong: keySegments([{ text: wrongText, mark: true }]),
+      fixed: hasFix ? keySegments([{ text: fixText, mark: true }]) : []
+    };
+  }
+  const end = start + wrongText.length;
+  const bounds = sentenceBounds(source, start, end, wrongText);
+  const sentence = source.slice(bounds.from, bounds.to);
+  const markStart = start - bounds.from;
+  const markEnd = end - bounds.from;
+  const wrong = keySegments([
+    { text: sentence.slice(0, markStart) },
+    { text: sentence.slice(markStart, markEnd), mark: true },
+    { text: sentence.slice(markEnd) }
+  ]);
+  const fixed = hasFix
+    ? keySegments([
+      { text: sentence.slice(0, markStart) },
+      { text: fixText, mark: true },
+      { text: sentence.slice(markEnd) }
+    ])
+    : keySegments([{ text: sentence }]);
+  return { found: true, hasFix, wrong, fixed };
+}
+
 module.exports = {
   annotationRanges,
-  buildAnnotatedEssayHtml
+  buildAnnotatedEssayHtml,
+  buildErrorContext
 };

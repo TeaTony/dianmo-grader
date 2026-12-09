@@ -458,11 +458,18 @@ async function saveReview(store, ownerKey, body) {
     const essay = batch.essays.find((item) => item.id === body.essayId);
     if (!essay) throw Object.assign(new Error('作文记录不存在'), { status: 404 });
     const review = body.review && typeof body.review === 'object' ? body.review : {};
-    const score = Number(review.score);
-    if (!Number.isFinite(score) || score < 0 || score > 25) {
-      throw Object.assign(new Error('总分应为 0—25 的整数'), { status: 400 });
+    const dimensionsInput = review.dimensions || {};
+    const dimensionLimits = { content: 10, language: 10, structure: 3, handwriting: 2 };
+    const dimensions = {};
+    for (const key of Object.keys(dimensionLimits)) {
+      const value = Number(dimensionsInput[key]);
+      if (!Number.isFinite(value) || value < 0 || value > dimensionLimits[key]) {
+        throw Object.assign(new Error('四维得分不合法：内容 0—10、语言 0—10、结构 0—3、书写 0—2'), { status: 400 });
+      }
+      dimensions[key] = Math.round(value);
     }
-    const dimensions = review.dimensions || {};
+    // 总分只认四维合计，不再单独提交或单独生成
+    const score = dimensions.content + dimensions.language + dimensions.structure + dimensions.handwriting;
     const transcription = cleanText(review.transcription, 12000);
     const pointsDetail = Array.isArray(review.pointsDetail)
       ? review.pointsDetail
@@ -474,14 +481,9 @@ async function saveReview(store, ownerKey, body) {
       ? review.deductions
       : (essay.ai && Array.isArray(essay.ai.deductions) ? essay.ai.deductions : []);
     const normalized = Object.assign({}, essay.ai || {}, review, {
-      score: Math.round(score),
+      score,
       tier: cleanText(review.tier, 50),
-      dimensions: {
-        content: Number(dimensions.content) || 0,
-        language: Number(dimensions.language) || 0,
-        structure: Number(dimensions.structure) || 0,
-        handwriting: Number(dimensions.handwriting) || 0
-      },
+      dimensions,
       transcription,
       // 词数不信任识别时的旧值，永远按最终保存的原文重算
       wordCount: countEnglishWords(transcription),

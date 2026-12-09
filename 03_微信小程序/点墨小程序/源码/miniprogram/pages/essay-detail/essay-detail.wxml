@@ -14,13 +14,7 @@
             <text class="status-pill {{reviewed ? 'status-saved' : 'status-ai'}}">{{reviewed ? '已保存' : 'AI 初评'}}</text>
           </view>
           <view class="score-input-line">
-            <input
-              class="score-input"
-              type="number"
-              value="{{form.score}}"
-              data-field="score"
-              bindinput="onFieldInput"
-            />
+            <text class="score-value">{{form.score === '' ? '—' : form.score}}</text>
             <text class="score-max">/25</text>
           </view>
         </view>
@@ -34,24 +28,120 @@
 
       <view class="dimension-row">
         <view class="dimension">
-          <input class="dimension-input" type="number" value="{{form.content}}" data-field="content" bindinput="onFieldInput" />
+          <input class="dimension-input" type="number" value="{{form.content}}" data-field="content" bindinput="onDimensionInput" />
           <text class="dimension-label">内容 /10</text>
         </view>
         <view class="dimension">
-          <input class="dimension-input" type="number" value="{{form.language}}" data-field="language" bindinput="onFieldInput" />
+          <input class="dimension-input" type="number" value="{{form.language}}" data-field="language" bindinput="onDimensionInput" />
           <text class="dimension-label">语言 /10</text>
         </view>
         <view class="dimension">
-          <input class="dimension-input" type="number" value="{{form.structure}}" data-field="structure" bindinput="onFieldInput" />
+          <input class="dimension-input" type="number" value="{{form.structure}}" data-field="structure" bindinput="onDimensionInput" />
           <text class="dimension-label">结构 /3</text>
         </view>
         <view class="dimension">
-          <input class="dimension-input" type="number" value="{{form.handwriting}}" data-field="handwriting" bindinput="onFieldInput" />
+          <input class="dimension-input" type="number" value="{{form.handwriting}}" data-field="handwriting" bindinput="onDimensionInput" />
           <text class="dimension-label">书写 /2</text>
         </view>
       </view>
 
-      <view class="score-note">分数和文字都可直接修改，保存后同步到成绩表和学生报告</view>
+      <view class="score-note">总分为内容、语言、结构、书写四项自动合计。改任一项，总分跟着变；文字也可直接修改，保存后同步到成绩表和学生报告</view>
+    </view>
+
+    <view class="card">
+      <view class="row-between">
+        <view class="section-title">学生作文原图</view>
+        <view wx:if="{{form.errors.length}}" class="anno-toolbar">
+          <button
+            wx:if="{{!adjusting}}"
+            class="anno-btn"
+            disabled="{{!imgReady || !form.errors.length}}"
+            bindtap="startAdjust"
+          >调整</button>
+          <button
+            wx:if="{{!adjusting}}"
+            class="anno-btn anno-btn-main"
+            loading="{{relocating}}"
+            disabled="{{relocating || !imgReady || !form.errors.length}}"
+            bindtap="relocateAnno"
+          >{{annoMissing || annoStale ? 'AI 定位' : '重新定位'}}</button>
+          <button
+            wx:if="{{adjusting}}"
+            class="anno-btn anno-btn-main"
+            loading="{{savingAnno}}"
+            disabled="{{savingAnno}}"
+            bindtap="finishAdjust"
+          >完成</button>
+          <button
+            wx:if="{{adjusting}}"
+            class="anno-btn"
+            bindtap="cancelAdjust"
+          >取消</button>
+        </view>
+      </view>
+
+      <view wx:if="{{form.errors.length}}" class="anno-banner-area">
+        <view wx:if="{{annotateError}}" class="anno-banner anno-banner-error">{{annotateError}}。可点「AI 定位」重试，或手动补框。</view>
+        <view wx:elif="{{annoStale}}" class="anno-banner">逐句纠错已修改，图中批注位置可能与新纠错对不上，建议重新定位或手动调整。</view>
+        <view wx:if="{{adjusting}}" class="anno-banner anno-banner-adjust">拖动红框改位置，拖右下圆点改大小；点 ✕ 删掉不要的框。</view>
+        <view wx:elif="{{!annoMissing}}" class="anno-hint">红框是每条纠错在原文图片上的位置，点红框看改法；点「调整」可自己挪框。</view>
+        <view wx:elif="{{!annoStale && !annotateError}}" class="anno-hint">还没有定位。点「AI 定位」让 AI 找位置，也可以点下面的「补框」手动标。</view>
+      </view>
+
+      <view wx:if="{{!imageUrl}}" class="muted detail-empty">作文图片暂时无法加载，稍后重新进入本页重试。</view>
+      <view wx:else class="anno-stage">
+        <image class="anno-img" src="{{imageUrl}}" mode="widthFix" bindload="onAnnoImageLoad" />
+        <block wx:if="{{imgReady}}">
+          <block wx:if="{{adjusting}}">
+            <view
+              wx:for="{{annoItems}}"
+              wx:key="i"
+              wx:if="{{item.found}}"
+              class="anno-box adjusting"
+              style="{{item.style}}"
+              data-index="{{index}}"
+              catchtouchstart="onBoxTouchStart"
+              catchtouchmove="onBoxTouchMove"
+              catchtouchend="onBoxTouchEnd"
+            >
+              <view class="anno-badge">{{item.i + 1}}</view>
+              <view class="anno-delete" data-index="{{index}}" catchtap="onBoxDelete">✕</view>
+              <view
+                class="anno-handle"
+                data-index="{{index}}"
+                data-role="resize"
+                catchtouchstart="onBoxTouchStart"
+                catchtouchmove="onBoxTouchMove"
+                catchtouchend="onBoxTouchEnd"
+              ></view>
+            </view>
+          </block>
+          <block wx:else>
+            <view
+              wx:for="{{annoItems}}"
+              wx:key="i"
+              wx:if="{{item.found}}"
+              class="anno-box"
+              style="{{item.style}}"
+              data-index="{{index}}"
+              bindtap="onBoxTap"
+            >
+              <view class="anno-badge">{{item.i + 1}}</view>
+            </view>
+          </block>
+        </block>
+      </view>
+
+      <view wx:if="{{form.errors.length && imgReady}}" class="anno-chips">
+        <view
+          wx:for="{{annoItems}}"
+          wx:key="i"
+          wx:if="{{!item.found}}"
+          class="anno-chip"
+          data-index="{{index}}"
+          bindtap="onMissingTap"
+        >补框：纠错 {{item.i + 1}}</view>
+      </view>
     </view>
 
     <view class="tab-sticky">
@@ -121,105 +211,6 @@
     </view>
 
     <view class="tab-panel" hidden="{{activeTab !== 'essay'}}">
-      <view class="card">
-        <view class="row-between">
-          <view class="section-title">作文图片批注</view>
-          <view class="anno-toolbar">
-            <button
-              wx:if="{{!adjusting}}"
-              class="anno-btn"
-              disabled="{{!imgReady || !form.errors.length}}"
-              bindtap="startAdjust"
-            >调整</button>
-            <button
-              wx:if="{{!adjusting}}"
-              class="anno-btn anno-btn-main"
-              loading="{{relocating}}"
-              disabled="{{relocating || !imgReady || !form.errors.length}}"
-              bindtap="relocateAnno"
-            >{{annoMissing || annoStale ? 'AI 定位' : '重新定位'}}</button>
-            <button
-              wx:if="{{adjusting}}"
-              class="anno-btn anno-btn-main"
-              loading="{{savingAnno}}"
-              disabled="{{savingAnno}}"
-              bindtap="finishAdjust"
-            >完成</button>
-            <button
-              wx:if="{{adjusting}}"
-              class="anno-btn"
-              bindtap="cancelAdjust"
-            >取消</button>
-          </view>
-        </view>
-
-        <view wx:if="{{form.errors.length}}" class="anno-banner-area">
-          <view wx:if="{{annotateError}}" class="anno-banner anno-banner-error">{{annotateError}}。可点「AI 定位」重试，或手动补框。</view>
-          <view wx:elif="{{annoStale}}" class="anno-banner">逐句纠错已修改，图中批注位置可能与新纠错对不上，建议重新定位或手动调整。</view>
-          <view wx:if="{{adjusting}}" class="anno-banner anno-banner-adjust">拖动红框改位置，拖右下圆点改大小；点 ✕ 删掉不要的框。</view>
-          <view wx:elif="{{!annoMissing}}" class="anno-hint">红框是每条纠错在原文图片上的位置，点红框看改法；点「调整」可自己挪框。</view>
-          <view wx:elif="{{!annoStale && !annotateError}}" class="anno-hint">还没有定位。点「AI 定位」让 AI 找位置，也可以点下面的「补框」手动标。</view>
-        </view>
-
-        <view wx:if="{{!imageUrl}}" class="muted detail-empty">
-          {{form.errors.length ? '作文图片暂时无法加载，稍后重新进入本页重试。' : '本篇没有逐句纠错，无需图上标注。'}}
-        </view>
-        <view wx:elif="{{!form.errors.length}}" class="muted detail-empty">本篇没有逐句纠错，无需图上标注。</view>
-        <view wx:else class="anno-stage">
-          <image class="anno-img" src="{{imageUrl}}" mode="widthFix" bindload="onAnnoImageLoad" />
-          <block wx:if="{{imgReady}}">
-            <block wx:if="{{adjusting}}">
-              <view
-                wx:for="{{annoItems}}"
-                wx:key="i"
-                wx:if="{{item.found}}"
-                class="anno-box adjusting"
-                style="{{item.style}}"
-                data-index="{{index}}"
-                catchtouchstart="onBoxTouchStart"
-                catchtouchmove="onBoxTouchMove"
-                catchtouchend="onBoxTouchEnd"
-              >
-                <view class="anno-badge">{{item.i + 1}}</view>
-                <view class="anno-delete" data-index="{{index}}" catchtap="onBoxDelete">✕</view>
-                <view
-                  class="anno-handle"
-                  data-index="{{index}}"
-                  data-role="resize"
-                  catchtouchstart="onBoxTouchStart"
-                  catchtouchmove="onBoxTouchMove"
-                  catchtouchend="onBoxTouchEnd"
-                ></view>
-              </view>
-            </block>
-            <block wx:else>
-              <view
-                wx:for="{{annoItems}}"
-                wx:key="i"
-                wx:if="{{item.found}}"
-                class="anno-box"
-                style="{{item.style}}"
-                data-index="{{index}}"
-                bindtap="onBoxTap"
-              >
-                <view class="anno-badge">{{item.i + 1}}</view>
-              </view>
-            </block>
-          </block>
-        </view>
-
-        <view wx:if="{{form.errors.length && imgReady}}" class="anno-chips">
-          <view
-            wx:for="{{annoItems}}"
-            wx:key="i"
-            wx:if="{{!item.found}}"
-            class="anno-chip"
-            data-index="{{index}}"
-            bindtap="onMissingTap"
-          >补框：纠错 {{item.i + 1}}</view>
-        </view>
-      </view>
-
       <view class="card">
         <view class="row-between">
           <view class="card-head-left">
@@ -357,6 +348,43 @@
         {{saving ? '正在保存' : '保存全部修改'}}
       </button>
       <view class="save-hint">保存后，成绩表、学生报告和后续记录都会使用这里的修改。</view>
+    </view>
+
+    <view
+      wx:if="{{errorPopup.visible}}"
+      class="popup-mask"
+      catchtouchmove="noop"
+      bindtap="closeErrorPopup"
+    >
+      <view class="popup-card" catchtap="noop">
+        <view class="popup-title">{{errorPopup.title}}</view>
+        <view class="popup-section">
+          <view class="popup-label">{{errorPopup.found ? '原句' : '原文片段'}}</view>
+          <view class="popup-sentence">
+            <text
+              wx:for="{{errorPopup.wrong}}"
+              wx:key="k"
+              class="popup-seg {{item.mark ? 'mark-wrong' : ''}}"
+              space="nbsp"
+            >{{item.text}}</text>
+          </view>
+        </view>
+        <view class="popup-section">
+          <view class="popup-label">改为</view>
+          <view wx:if="{{errorPopup.hasFix}}" class="popup-sentence">
+            <text
+              wx:for="{{errorPopup.fixed}}"
+              wx:key="k"
+              class="popup-seg {{item.mark ? 'mark-fix' : ''}}"
+              space="nbsp"
+            >{{item.text}}</text>
+          </view>
+          <view wx:else class="popup-empty">未填写正确写法</view>
+        </view>
+        <view wx:if="{{errorPopup.type}}" class="popup-meta">错误类型：{{errorPopup.type}}</view>
+        <view wx:if="{{errorPopup.note}}" class="popup-meta">说明：{{errorPopup.note}}</view>
+        <button class="btn-primary popup-close" bindtap="closeErrorPopup">知道了</button>
+      </view>
     </view>
   </block>
 
