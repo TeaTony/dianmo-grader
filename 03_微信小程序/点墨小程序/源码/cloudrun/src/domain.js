@@ -1,7 +1,7 @@
 'use strict';
 
 const { uid, cleanText, stringArray, safeFileBase } = require('./util');
-const { gradeEssay, locateAnnotations } = require('./ai');
+const { gradeEssay, locateAnnotations, shortBatchTitle } = require('./ai');
 const { effectiveResult, dimensionTotal, deriveIdentifier, countEnglishWords } = require('./result');
 const { buildReportDocx } = require('./docx');
 
@@ -63,6 +63,7 @@ function batchSummary(batch) {
   return {
     id: batch.id,
     title: batch.title,
+    shortTitle: batch.shortTitle || '',
     className: batch.className || '',
     createdAt: batch.createdAt,
     essayCount: essays.length,
@@ -72,17 +73,43 @@ function batchSummary(batch) {
   };
 }
 
+/* 起名是纯文本小请求，不值得让「创建批次」等批改级的超时；12 秒拿不到就退回截断题干。 */
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('批次起名超时')), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/* 批次展示名：试卷识别结果里带了就用；没带就让 AI 起一个，起不出来退回截断题干。失败不拦建批次。 */
+async function resolveShortTitle(title, points, provided) {
+  const given = cleanText(provided, 30);
+  if (given) return given;
+  try {
+    const named = await withTimeout(shortBatchTitle(title, points), 12000);
+    if (named) return named;
+  } catch (_) {
+    // 起名失败继续用截断题干。
+  }
+  return cleanText(String(title).split(/[，。；、！？!?.,;\n（("”‘’]/).filter(Boolean)[0], 14);
+}
+
 async function createBatch(store, ownerKey, body) {
+  const title = cleanText(body.title, 2000) || '未命名作文题';
+  const points = stringArray(body.points, 20, 1000);
+  const shortTitle = await resolveShortTitle(title, points, body.shortTitle);
   return store.mutate(ownerKey, (workspace) => {
     const klass = resolveClass(workspace, body.classId);
     const batch = {
       id: uid('b_'),
-      title: cleanText(body.title, 2000) || '未命名作文题',
+      title,
+      shortTitle,
       classId: klass ? klass.id : '',
       className: klass ? klass.name : cleanText(body.className, 80),
       wordLimit: cleanText(body.wordLimit, 80),
       format: cleanText(body.format, 80),
-      points: stringArray(body.points, 20, 1000),
+      points,
       createdAt: new Date().toISOString(),
       essays: [],
       gradeJob: {
@@ -118,10 +145,12 @@ async function updateBatch(store, ownerKey, body) {
     const batch = findBatch(workspace, body.id);
     if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
     if (body.title !== undefined) batch.title = cleanText(body.title, 2000) || '未命名作文题';
+    if (body.shortTitle !== undefined) batch.shortTitle = cleanText(body.shortTitle, 30);
     if (body.classId !== undefined) {
       const klass = resolveClass(workspace, body.classId);
       batch.classId = klass ? klass.id : '';
-      batch.className = klass ? klass.name : '';
+      // 清绑定时允许顺带写入手动班级名，首页直接填班级走这条路径
+      batch.className = klass ? klass.name : cleanText(body.className, 80);
     } else if (body.className !== undefined) {
       batch.className = cleanText(body.className, 80);
     }
@@ -670,7 +699,7 @@ async function exportCsv(store, ownerKey, batchId) {
   });
   const csv = rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
   return {
-    filename: `${safeFileBase(batch.title)}_${safeFileBase(batch.className || '未填班级')}_成绩表.csv`,
+    filename: `${safeFileBase(batch.shortTitle || batch.title)}_${safeFileBase(batch.className || '未填班级')}_成绩表.csv`,
     csv
   };
 }
@@ -683,7 +712,7 @@ async function exportDocx(store, ownerKey, batchId) {
     throw Object.assign(new Error('本批报告较大，请减少一次导出的作文数量后重试'), { status: 413 });
   }
   return {
-    filename: `${safeFileBase(batch.title)}_${safeFileBase(batch.className || '未填班级')}_学生报告.docx`,
+    filename: `${safeFileBase(batch.shortTitle || batch.title)}_${safeFileBase(batch.className || '未填班级')}_学生报告.docx`,
     base64: buffer.toString('base64'),
     size: buffer.length
   };

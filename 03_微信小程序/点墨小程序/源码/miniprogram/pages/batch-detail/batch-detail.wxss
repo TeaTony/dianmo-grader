@@ -8,6 +8,18 @@
   margin-top: 8rpx;
 }
 
+/* 题目原文只在有短名时展示，超出 3 行截断，全文在导出的报告里 */
+.full-title {
+  margin-top: 10rpx;
+  color: var(--ink-3);
+  font-size: 24rpx;
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
 .points-box {
   margin-top: 24rpx;
   padding: 20rpx 22rpx;

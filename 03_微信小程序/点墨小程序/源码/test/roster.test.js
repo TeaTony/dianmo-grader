@@ -432,4 +432,10 @@ test('批次改绑班级与未选班级时的提示', async () => {
 
   const badClass = await request('POST', '/api/batch/update', { id: batchId, classId: 'c_none' });
   assert.equal(badClass.status, 400);
+
+  // 首页直接填班级：清绑定 + 手动班级名一次完成
+  const manual = await request('POST', '/api/batch/update', { id: batchId, classId: '', className: '临时班' });
+  assert.equal(manual.status, 200);
+  assert.equal(manual.body.batch.classId, '');
+  assert.equal(manual.body.batch.className, '临时班');
 });

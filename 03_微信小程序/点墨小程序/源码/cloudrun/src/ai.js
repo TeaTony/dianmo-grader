@@ -304,6 +304,7 @@ async function parseQuestion(imageUrl) {
     return {
       title: 'Give new life to old things',
       titleCn: '给旧物新的生命',
+      shortTitle: '旧物新生',
       points: ['旧物的名称与来历', '焕新的原因与方式', '你的感受或收获'],
       wordLimit: '100 词左右',
       format: '记叙文',
@@ -332,6 +333,36 @@ async function editComment(batch, essay, result, draft) {
     (value) => !!cleanText(value && value.comment)
   );
   return cleanText(parsed.comment, 1000);
+}
+
+const SHORT_TITLE_PROMPT = `你是给作文批改批次起名的助手。老师会给你一道英语作文题的完整题干，请提炼一个用作批次名称的简短中文标题。
+要求：
+- 不超过 10 个字，保留核心话题关键词，例如题干讲“中国文化活动中心”就写“中国文化活动中心”。
+- 去掉情景套话（如“假设你是李华”“校英文报投稿”等背景说明）、书名号、引号和末尾标点。
+- 不要出现“英语作文”“书面表达”“批次”这类词。
+只输出一个 JSON 对象：{"shortTitle": "批次名称"}`;
+
+/* 手动录入题目时没有识别结果可复用，单独发一次纯文本请求起短名。 */
+async function shortBatchTitle(title, points) {
+  const source = cleanText(title, 600);
+  if (!source) return '';
+  if (config().mock) return mockShortTitle(source);
+  const pointLines = (Array.isArray(points) ? points : []).filter(Boolean).slice(0, 6)
+    .map((point, index) => `${index + 1}. ${cleanText(point, 80)}`)
+    .join('\n');
+  const userText = `作文题目：${source}\n${pointLines ? `核心要点：\n${pointLines}\n` : ''}请为这个作文批改批次起一个简短名称，只返回 JSON。`;
+  const parsed = await askJson(
+    SHORT_TITLE_PROMPT,
+    userText,
+    null,
+    (value) => cleanText(value && value.shortTitle, 30).length >= 2
+  );
+  return cleanText(parsed.shortTitle, 30);
+}
+
+function mockShortTitle(source) {
+  const firstClause = cleanText(String(source).split(/[，。；、！？!?.,;\n（(“”‘’]/).filter(Boolean)[0], 10);
+  return firstClause || '作文批次';
 }
 
 function numIn(value, lo, hi) {
@@ -778,6 +809,7 @@ function normalizeQuestion(parsed) {
   return {
     title: cleanText(source.title || source.titleEn, 2000),
     titleCn: cleanText(source.titleCn, 1000),
+    shortTitle: cleanText(source.shortTitle, 30),
     points,
     wordLimit: cleanText(source.wordLimit || source.words, 100),
     format: cleanText(source.format || source.genre || source.type, 100),
@@ -790,6 +822,7 @@ module.exports = {
   gradeEssay,
   parseQuestion,
   editComment,
+  shortBatchTitle,
   locateAnnotations,
   mapLineItems,
   normalizeQuestion,

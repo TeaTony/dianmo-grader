@@ -366,3 +366,26 @@ test('批改没有在跑时续期接口不写入', async () => {
   assert.equal(refreshed.status, 200);
   assert.equal(refreshed.body.updated, 0);
 });
+
+test('批次短标题：显式传入优先，未传时自动生成', async () => {
+  const named = await request('POST', '/api/batch/create', {
+    title: '你校将开设一个中国文化活动中心，假设你是李华',
+    shortTitle: '文化活动中心',
+    points: ['测试要点']
+  }, 'teacher-b');
+  assert.equal(named.status, 200);
+  assert.equal(named.body.batch.shortTitle, '文化活动中心');
+
+  // mock 模式走截断兜底，验证字段存在且长度受控
+  const auto = await request('POST', '/api/batch/create', {
+    title: '你校将开设一个中国文化活动中心，假设你是李华',
+    points: ['测试要点']
+  }, 'teacher-b');
+  assert.equal(auto.status, 200);
+  const shortTitle = String(auto.body.batch.shortTitle || '');
+  assert.ok(shortTitle.length >= 1 && shortTitle.length <= 30);
+
+  const state = await request('GET', '/api/state', undefined, 'teacher-b');
+  const summary = state.body.batches.find((item) => item.id === auto.body.batch.id);
+  assert.equal(summary.shortTitle, shortTitle);
+});

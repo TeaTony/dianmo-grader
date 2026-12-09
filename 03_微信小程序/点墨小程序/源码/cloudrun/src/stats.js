@@ -165,7 +165,7 @@ function studentProfile(workspace, studentId) {
       records.push({
         batchId: batch.id,
         essayId: essay.id,
-        batchTitle: batch.title || '未命名作文题',
+        batchTitle: batch.shortTitle || batch.title || '未命名作文题',
         no: essay.no,
         date: essay.createdAt || batch.createdAt,
         score: result.score,

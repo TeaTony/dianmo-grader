@@ -11,6 +11,7 @@ Page({
     authorized: false,
     openid: '',
     batches: [],
+    classes: [],
     deletingId: '',
     stats: {
       batches: 0,
@@ -69,11 +70,22 @@ Page({
           reviewed: batches.reduce((sum, batch) => sum + batch.reviewed, 0)
         }
       });
+      this.loadClasses();
     } catch (error) {
       this.setData({
         loading: false,
         error: error.message || String(error)
       });
+    }
+  },
+
+  /* 班级列表给首页直接填班级用，拉不到不拦着，仍可手动输入 */
+  async loadClasses() {
+    try {
+      const body = await api.get('/api/roster');
+      this.setData({ classes: body.roster.classes || [] });
+    } catch (_) {
+      // 静默失败，点按时再试一次
     }
   },
 
@@ -85,6 +97,64 @@ Page({
   goClasses() {
     if (!api.ensureLoaded()) return;
     wx.navigateTo({ url: '/pages/classes/classes' });
+  },
+
+  /* 点批次卡上的班级名：有名单班级先弹选择，再留手动输入兜底 */
+  async pickClass(event) {
+    if (!api.ensureLoaded()) return;
+    const id = event.currentTarget.dataset.id;
+    const batch = this.data.batches.find((item) => item.id === id);
+    if (!batch) return;
+    if (!this.data.classes.length) await this.loadClasses();
+    const classes = this.data.classes;
+    if (!classes.length) {
+      this.promptClassName(batch);
+      return;
+    }
+    const names = classes.slice(0, 5).map((item) => item.name);
+    wx.showActionSheet({
+      itemList: names.concat(['手动输入…']),
+      success: (res) => {
+        if (res.tapIndex < names.length) {
+          this.updateBatchClass(batch, { classId: classes[res.tapIndex].id });
+        } else {
+          this.promptClassName(batch);
+        }
+      }
+    });
+  },
+
+  promptClassName(batch) {
+    wx.showModal({
+      title: '填写班级',
+      content: batch.className || '',
+      editable: true,
+      placeholderText: '如 九二班',
+      success: (res) => {
+        if (!res.confirm) return;
+        const name = String(res.content || '').trim();
+        if (!name) {
+          api.toast('班级名不能为空');
+          return;
+        }
+        // classId 置空 + className 一起传，服务端会解除名单绑定并记住手动名
+        this.updateBatchClass(batch, { classId: '', className: name });
+      }
+    });
+  },
+
+  async updateBatchClass(batch, patch) {
+    try {
+      const body = await api.call('/api/batch/update', Object.assign({ id: batch.id }, patch));
+      const className = (body.batch && body.batch.className) || '';
+      const batches = this.data.batches.map((item) =>
+        item.id === batch.id ? Object.assign({}, item, { className }) : item
+      );
+      this.setData({ batches });
+      api.toast('班级已更新', 'success');
+    } catch (error) {
+      api.toast(error.message || '更新失败');
+    }
   },
 
   openBatch(event) {

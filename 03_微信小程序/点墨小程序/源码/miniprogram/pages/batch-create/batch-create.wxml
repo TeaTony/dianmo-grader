@@ -9,6 +9,17 @@
 
   <view class="card">
     <view class="field first">
+      <text class="label">批次名称</text>
+      <input
+        class="input"
+        value="{{shortTitle}}"
+        placeholder="留空则自动起名"
+        maxlength="30"
+        bindinput="onShortTitleInput"
+      />
+    </view>
+
+    <view class="field">
       <text class="label">作文题目 *</text>
       <textarea
         class="textarea title-input"

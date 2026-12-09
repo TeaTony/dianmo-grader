@@ -5,6 +5,7 @@ const config = require('../../config');
 Page({
   data: {
     title: '',
+    shortTitle: '',
     className: '',
     classes: [],
     classOptions: ['不选班级'],
@@ -50,6 +51,10 @@ Page({
 
   onTitleInput(event) {
     this.setData({ title: event.detail.value });
+  },
+
+  onShortTitleInput(event) {
+    this.setData({ shortTitle: event.detail.value });
   },
 
   onClassInput(event) {
@@ -111,6 +116,7 @@ Page({
       const points = Array.isArray(question.points) && question.points.length ? question.points : [''];
       this.setData({
         title: question.title || this.data.title,
+        shortTitle: question.shortTitle || this.data.shortTitle,
         wordLimit: question.wordLimit || this.data.wordLimit,
         format: question.format || this.data.format,
         points,
@@ -141,6 +147,7 @@ Page({
       const usePicker = this.data.classes.length > 0;
       const payload = {
         title,
+        shortTitle: this.data.shortTitle.trim(),
         wordLimit: this.data.wordLimit.trim(),
         format: this.data.format.trim(),
         points

@@ -9,12 +9,13 @@
     <view class="card batch-head">
       <view class="row-between">
         <view class="grow">
-          <view class="title">{{batch.title}}</view>
+          <view class="title">{{batch.shortTitle || batch.title}}</view>
           <view class="muted small meta-line">
             {{batch.className || '未填班级'}}
             <text wx:if="{{batch.wordLimit}}"> · {{batch.wordLimit}}</text>
             <text wx:if="{{batch.format}}"> · {{batch.format}}</text>
           </view>
+          <view wx:if="{{batch.shortTitle && batch.shortTitle !== batch.title}}" class="full-title">{{batch.title}}</view>
         </view>
         <view class="pill">{{essays.length}} 篇</view>
       </view>
