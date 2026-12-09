@@ -7,9 +7,12 @@
 
   <block wx:elif="{{result}}">
     <view class="score-card">
-      <view class="row-between score-main">
-        <view class="grow">
-          <view class="score-label">得分</view>
+      <view class="score-main">
+        <view class="score-left">
+          <view class="score-label-row">
+            <text class="score-label">总分</text>
+            <text class="status-pill {{reviewed ? 'status-saved' : 'status-ai'}}">{{reviewed ? '已保存' : 'AI 初评'}}</text>
+          </view>
           <view class="score-input-line">
             <input
               class="score-input"
@@ -22,7 +25,10 @@
           </view>
         </view>
         <picker range="{{tiers}}" value="{{tierIndex}}" bindchange="onTierChange">
-          <view class="tier-badge">{{tiers[tierIndex]}}　⌄</view>
+          <view class="tier-chip" hover-class="hv-press">
+            <text class="tier-chip-value">{{tiers[tierIndex]}}</text>
+            <text class="tier-chip-arrow">▾</text>
+          </view>
         </picker>
       </view>
 
@@ -45,270 +51,304 @@
         </view>
       </view>
 
-      <view class="edit-disclaimer">
-        <text class="edit-note">{{reviewed ? '已保存' : 'AI 初评'}}</text>
-        <text>分数和文字都可直接修改，保存后同步到成绩表和学生报告</text>
+      <view class="score-note">分数和文字都可直接修改，保存后同步到成绩表和学生报告</view>
+    </view>
+
+    <view class="tab-sticky">
+      <view class="tab-bar">
+        <view
+          class="tab-item {{activeTab === 'overview' ? 'active' : ''}}"
+          hover-class="hv-press"
+          data-tab="overview"
+          bindtap="onTabChange"
+        >总评</view>
+        <view
+          class="tab-item {{activeTab === 'essay' ? 'active' : ''}}"
+          hover-class="hv-press"
+          data-tab="essay"
+          bindtap="onTabChange"
+        >原文纠错 <text wx:if="{{form.errors.length}}" class="tab-count warn">{{form.errors.length}}</text></view>
+        <view
+          class="tab-item {{activeTab === 'points' ? 'active' : ''}}"
+          hover-class="hv-press"
+          data-tab="points"
+          bindtap="onTabChange"
+        >要点核对 <text wx:if="{{form.pointsDetail.length}}" class="tab-count">{{form.pointsDetail.length}}</text></view>
       </view>
     </view>
 
-    <view class="card">
-      <view class="row-between">
-        <view class="section-title">作文图片批注</view>
-        <view class="anno-toolbar">
-          <button
-            wx:if="{{!adjusting}}"
-            class="anno-btn"
-            disabled="{{!imgReady || !form.errors.length}}"
-            bindtap="startAdjust"
-          >调整</button>
-          <button
-            wx:if="{{!adjusting}}"
-            class="anno-btn anno-btn-main"
-            loading="{{relocating}}"
-            disabled="{{relocating || !imgReady || !form.errors.length}}"
-            bindtap="relocateAnno"
-          >{{annoMissing || annoStale ? 'AI 定位' : '重新定位'}}</button>
-          <button
-            wx:if="{{adjusting}}"
-            class="anno-btn anno-btn-main"
-            loading="{{savingAnno}}"
-            disabled="{{savingAnno}}"
-            bindtap="finishAdjust"
-          >完成</button>
-          <button
-            wx:if="{{adjusting}}"
-            class="anno-btn"
-            bindtap="cancelAdjust"
-          >取消</button>
+    <view class="tab-panel" hidden="{{activeTab !== 'overview'}}">
+      <view class="card">
+        <view class="section-title">主要问题</view>
+        <textarea
+          class="textarea auto-textarea"
+          value="{{form.problems}}"
+          placeholder="每行一条"
+          auto-height
+          data-field="problems"
+          bindinput="onFieldInput"
+        ></textarea>
+        <view class="sub-section">
+          <view class="section-title">改进建议</view>
+          <textarea
+            class="textarea auto-textarea"
+            value="{{form.suggestions}}"
+            placeholder="每行一条"
+            auto-height
+            data-field="suggestions"
+            bindinput="onFieldInput"
+          ></textarea>
         </view>
       </view>
 
-      <view wx:if="{{form.errors.length}}" class="anno-banner-area">
-        <view wx:if="{{annotateError}}" class="anno-banner anno-banner-error">{{annotateError}}。可点「AI 定位」重试，或手动补框。</view>
-        <view wx:elif="{{annoStale}}" class="anno-banner">逐句纠错已修改，图中批注位置可能与新纠错对不上，建议重新定位或手动调整。</view>
-        <view wx:if="{{adjusting}}" class="anno-banner anno-banner-adjust">拖动红框改位置，拖右下圆点改大小；点 ✕ 删掉不要的框。</view>
-        <view wx:elif="{{!annoMissing}}" class="anno-hint">红框是每条纠错在原文图片上的位置，点红框看改法；点「调整」可自己挪框。</view>
-        <view wx:elif="{{!annoStale && !annotateError}}" class="anno-hint">还没有定位。点「AI 定位」让 AI 找位置，也可以点下面的「补框」手动标。</view>
+      <view class="card">
+        <view class="row-between comment-head">
+          <view class="section-title">学生评语</view>
+          <button class="btn-ai" loading="{{aiEditing}}" disabled="{{aiEditing}}" bindtap="aiEditComment">
+            {{aiEditing ? '生成中' : 'AI 编辑'}}
+          </button>
+        </view>
+        <textarea
+          class="textarea comment-textarea"
+          value="{{form.comment}}"
+          placeholder="先写一句简单评语，例如：内容完整，但时态要统一。"
+          auto-height
+          data-field="comment"
+          bindinput="onFieldInput"
+        ></textarea>
+        <view class="ai-edit-tip">AI 会结合分数、问题、建议和作文原文，把你写的一句话扩写成完整评语。</view>
       </view>
+    </view>
 
-      <view wx:if="{{!imageUrl}}" class="muted detail-empty">
-        {{form.errors.length ? '作文图片暂时无法加载，稍后重新进入本页重试。' : '本篇没有逐句纠错，无需图上标注。'}}
-      </view>
-      <view wx:elif="{{!form.errors.length}}" class="muted detail-empty">本篇没有逐句纠错，无需图上标注。</view>
-      <view wx:else class="anno-stage">
-        <image class="anno-img" src="{{imageUrl}}" mode="widthFix" bindload="onAnnoImageLoad" />
-        <block wx:if="{{imgReady}}">
-          <block wx:if="{{adjusting}}">
-            <view
-              wx:for="{{annoItems}}"
-              wx:key="i"
-              wx:if="{{item.found}}"
-              class="anno-box adjusting"
-              style="{{item.style}}"
-              data-index="{{index}}"
-              catchtouchstart="onBoxTouchStart"
-              catchtouchmove="onBoxTouchMove"
-              catchtouchend="onBoxTouchEnd"
-            >
-              <view class="anno-badge">{{item.i + 1}}</view>
-              <view class="anno-delete" data-index="{{index}}" catchtap="onBoxDelete">✕</view>
+    <view class="tab-panel" hidden="{{activeTab !== 'essay'}}">
+      <view class="card">
+        <view class="row-between">
+          <view class="section-title">作文图片批注</view>
+          <view class="anno-toolbar">
+            <button
+              wx:if="{{!adjusting}}"
+              class="anno-btn"
+              disabled="{{!imgReady || !form.errors.length}}"
+              bindtap="startAdjust"
+            >调整</button>
+            <button
+              wx:if="{{!adjusting}}"
+              class="anno-btn anno-btn-main"
+              loading="{{relocating}}"
+              disabled="{{relocating || !imgReady || !form.errors.length}}"
+              bindtap="relocateAnno"
+            >{{annoMissing || annoStale ? 'AI 定位' : '重新定位'}}</button>
+            <button
+              wx:if="{{adjusting}}"
+              class="anno-btn anno-btn-main"
+              loading="{{savingAnno}}"
+              disabled="{{savingAnno}}"
+              bindtap="finishAdjust"
+            >完成</button>
+            <button
+              wx:if="{{adjusting}}"
+              class="anno-btn"
+              bindtap="cancelAdjust"
+            >取消</button>
+          </view>
+        </view>
+
+        <view wx:if="{{form.errors.length}}" class="anno-banner-area">
+          <view wx:if="{{annotateError}}" class="anno-banner anno-banner-error">{{annotateError}}。可点「AI 定位」重试，或手动补框。</view>
+          <view wx:elif="{{annoStale}}" class="anno-banner">逐句纠错已修改，图中批注位置可能与新纠错对不上，建议重新定位或手动调整。</view>
+          <view wx:if="{{adjusting}}" class="anno-banner anno-banner-adjust">拖动红框改位置，拖右下圆点改大小；点 ✕ 删掉不要的框。</view>
+          <view wx:elif="{{!annoMissing}}" class="anno-hint">红框是每条纠错在原文图片上的位置，点红框看改法；点「调整」可自己挪框。</view>
+          <view wx:elif="{{!annoStale && !annotateError}}" class="anno-hint">还没有定位。点「AI 定位」让 AI 找位置，也可以点下面的「补框」手动标。</view>
+        </view>
+
+        <view wx:if="{{!imageUrl}}" class="muted detail-empty">
+          {{form.errors.length ? '作文图片暂时无法加载，稍后重新进入本页重试。' : '本篇没有逐句纠错，无需图上标注。'}}
+        </view>
+        <view wx:elif="{{!form.errors.length}}" class="muted detail-empty">本篇没有逐句纠错，无需图上标注。</view>
+        <view wx:else class="anno-stage">
+          <image class="anno-img" src="{{imageUrl}}" mode="widthFix" bindload="onAnnoImageLoad" />
+          <block wx:if="{{imgReady}}">
+            <block wx:if="{{adjusting}}">
               <view
-                class="anno-handle"
+                wx:for="{{annoItems}}"
+                wx:key="i"
+                wx:if="{{item.found}}"
+                class="anno-box adjusting"
+                style="{{item.style}}"
                 data-index="{{index}}"
-                data-role="resize"
                 catchtouchstart="onBoxTouchStart"
                 catchtouchmove="onBoxTouchMove"
                 catchtouchend="onBoxTouchEnd"
-              ></view>
-            </view>
+              >
+                <view class="anno-badge">{{item.i + 1}}</view>
+                <view class="anno-delete" data-index="{{index}}" catchtap="onBoxDelete">✕</view>
+                <view
+                  class="anno-handle"
+                  data-index="{{index}}"
+                  data-role="resize"
+                  catchtouchstart="onBoxTouchStart"
+                  catchtouchmove="onBoxTouchMove"
+                  catchtouchend="onBoxTouchEnd"
+                ></view>
+              </view>
+            </block>
+            <block wx:else>
+              <view
+                wx:for="{{annoItems}}"
+                wx:key="i"
+                wx:if="{{item.found}}"
+                class="anno-box"
+                style="{{item.style}}"
+                data-index="{{index}}"
+                bindtap="onBoxTap"
+              >
+                <view class="anno-badge">{{item.i + 1}}</view>
+              </view>
+            </block>
           </block>
-          <block wx:else>
-            <view
-              wx:for="{{annoItems}}"
-              wx:key="i"
-              wx:if="{{item.found}}"
-              class="anno-box"
-              style="{{item.style}}"
-              data-index="{{index}}"
-              bindtap="onBoxTap"
-            >
-              <view class="anno-badge">{{item.i + 1}}</view>
-            </view>
-          </block>
-        </block>
-      </view>
+        </view>
 
-      <view wx:if="{{form.errors.length && imgReady}}" class="anno-chips">
-        <view
-          wx:for="{{annoItems}}"
-          wx:key="i"
-          wx:if="{{!item.found}}"
-          class="anno-chip"
-          data-index="{{index}}"
-          bindtap="onMissingTap"
-        >补框：纠错 {{item.i + 1}}</view>
-      </view>
-    </view>
-
-    <view class="card">
-      <view class="row-between">
-        <view class="section-title">学生作文原文</view>
-        <view class="trace-legend"><text class="trace-dot"></text>红底为批改痕迹</view>
-      </view>
-      <view class="muted small editor-help">识别错了可直接改，点文中任意位置修改。保存后，词数、评语和批次列表都以你改过的文本为准；具体错因和改法见下方“逐句纠错”。</view>
-      <editor
-        id="essayEditor"
-        class="essay-editor"
-        placeholder="暂无识别原文，可直接在这里补录"
-        bindready="onEditorReady"
-        bindinput="onEssayInput"
-      ></editor>
-    </view>
-
-    <view class="card">
-      <view class="section-title">写作要点核对</view>
-      <view wx:if="{{!form.pointsDetail.length}}" class="muted detail-empty">暂无要点核对明细</view>
-      <view wx:for="{{form.pointsDetail}}" wx:key="index" class="point-editor {{item.covered ? 'covered' : 'missed'}}">
-        <switch
-          class="point-switch"
-          checked="{{item.covered}}"
-          color="#059669"
-          data-index="{{index}}"
-          bindchange="onPointCovered"
-        />
-        <view class="grow">
-          <input
-            class="edit-line point-input"
-            value="{{item.point}}"
+        <view wx:if="{{form.errors.length && imgReady}}" class="anno-chips">
+          <view
+            wx:for="{{annoItems}}"
+            wx:key="i"
+            wx:if="{{!item.found}}"
+            class="anno-chip"
             data-index="{{index}}"
-            data-field="point"
-            bindinput="onPointInput"
-          />
-          <input
-            class="edit-line note-input"
+            bindtap="onMissingTap"
+          >补框：纠错 {{item.i + 1}}</view>
+        </view>
+      </view>
+
+      <view class="card">
+        <view class="row-between">
+          <view class="card-head-left">
+            <view class="section-title">逐句纠错</view>
+            <text wx:if="{{form.errors.length}}" class="head-count">{{form.errors.length}} 条</text>
+          </view>
+          <view class="muted small">原文、改法和说明均可编辑</view>
+        </view>
+        <view wx:if="{{!form.errors.length}}" class="muted detail-empty">暂无逐句纠错</view>
+        <view wx:for="{{form.errors}}" wx:key="index" class="error-editor">
+          <view class="error-editor-head">
+            <text class="error-index">{{index + 1}}</text>
+            <input
+              class="edit-line error-wrong-input"
+              value="{{item.text}}"
+              placeholder="原文中的错误片段"
+              data-index="{{index}}"
+              data-field="text"
+              bindinput="onErrorInput"
+            />
+          </view>
+          <view class="error-fix-line">
+            <text class="fix-arrow">→</text>
+            <input
+              class="edit-line error-fix-input"
+              value="{{item.fix}}"
+              placeholder="正确写法"
+              data-index="{{index}}"
+              data-field="fix"
+              bindinput="onErrorInput"
+            />
+            <input
+              class="edit-line error-type-input"
+              value="{{item.type}}"
+              placeholder="类型"
+              data-index="{{index}}"
+              data-field="type"
+              bindinput="onErrorInput"
+            />
+          </view>
+          <textarea
+            class="textarea error-note-input"
             value="{{item.note}}"
-            placeholder="补充覆盖情况说明"
+            placeholder="一句话说明"
+            auto-height
             data-index="{{index}}"
             data-field="note"
-            bindinput="onPointInput"
-          />
+            bindinput="onErrorInput"
+          ></textarea>
         </view>
       </view>
-    </view>
 
-    <view class="card">
-      <view class="section-title">主要问题</view>
-      <textarea
-        class="textarea auto-textarea"
-        value="{{form.problems}}"
-        placeholder="每行一条"
-        auto-height
-        data-field="problems"
-        bindinput="onFieldInput"
-      ></textarea>
-      <view class="sub-section">
-        <view class="section-title">改进建议</view>
-        <textarea
-          class="textarea auto-textarea"
-          value="{{form.suggestions}}"
-          placeholder="每行一条"
-          auto-height
-          data-field="suggestions"
-          bindinput="onFieldInput"
-        ></textarea>
-      </view>
-    </view>
-
-    <view class="card">
-      <view class="row-between">
-        <view class="section-title">逐句纠错</view>
-        <view class="muted small">原文、改法和说明均可编辑</view>
-      </view>
-      <view wx:if="{{!form.errors.length}}" class="muted detail-empty">暂无逐句纠错</view>
-      <view wx:for="{{form.errors}}" wx:key="index" class="error-editor">
-        <view class="error-editor-head">
-          <text class="error-index">{{index + 1}}</text>
-          <input
-            class="edit-line error-wrong-input"
-            value="{{item.text}}"
-            placeholder="原文中的错误片段"
-            data-index="{{index}}"
-            data-field="text"
-            bindinput="onErrorInput"
-          />
+      <view class="card">
+        <view class="row-between">
+          <view class="section-title">学生作文原文</view>
+          <view class="trace-legend"><text class="trace-dot"></text>红底为批改痕迹</view>
         </view>
-        <view class="error-fix-line">
-          <text class="fix-arrow">→</text>
-          <input
-            class="edit-line error-fix-input"
-            value="{{item.fix}}"
-            placeholder="正确写法"
-            data-index="{{index}}"
-            data-field="fix"
-            bindinput="onErrorInput"
-          />
-          <input
-            class="edit-line error-type-input"
-            value="{{item.type}}"
-            placeholder="类型"
-            data-index="{{index}}"
-            data-field="type"
-            bindinput="onErrorInput"
-          />
+        <view class="muted small editor-help">识别错了可直接改，点文中任意位置修改。保存后，词数、评语和批次列表都以你改过的文本为准；具体错因和改法见上方“逐句纠错”。</view>
+        <editor
+          id="essayEditor"
+          class="essay-editor"
+          placeholder="暂无识别原文，可直接在这里补录"
+          bindready="onEditorReady"
+          bindinput="onEssayInput"
+        ></editor>
+      </view>
+    </view>
+
+    <view class="tab-panel" hidden="{{activeTab !== 'points'}}">
+      <view class="card">
+        <view class="row-between">
+          <view class="section-title">写作要点核对</view>
+          <view wx:if="{{form.pointsDetail.length}}" class="muted small">
+            已覆盖 {{coveredCount}} / {{form.pointsDetail.length}}
+          </view>
         </view>
-        <textarea
-          class="textarea error-note-input"
-          value="{{item.note}}"
-          placeholder="一句话说明"
-          auto-height
-          data-index="{{index}}"
-          data-field="note"
-          bindinput="onErrorInput"
-        ></textarea>
+        <view wx:if="{{!form.pointsDetail.length}}" class="muted detail-empty">暂无要点核对明细</view>
+        <view wx:for="{{form.pointsDetail}}" wx:key="index" class="point-editor {{item.covered ? 'covered' : 'missed'}}">
+          <switch
+            class="point-switch"
+            checked="{{item.covered}}"
+            color="#059669"
+            data-index="{{index}}"
+            bindchange="onPointCovered"
+          />
+          <view class="grow">
+            <input
+              class="edit-line point-input"
+              value="{{item.point}}"
+              data-index="{{index}}"
+              data-field="point"
+              bindinput="onPointInput"
+            />
+            <input
+              class="edit-line note-input"
+              value="{{item.note}}"
+              placeholder="补充覆盖情况说明"
+              data-index="{{index}}"
+              data-field="note"
+              bindinput="onPointInput"
+            />
+          </view>
+        </view>
       </view>
-    </view>
 
-    <view class="card">
-      <view class="row-between comment-head">
-        <view class="section-title">学生评语</view>
-        <button class="btn-ai" loading="{{aiEditing}}" disabled="{{aiEditing}}" bindtap="aiEditComment">
-          {{aiEditing ? '生成中' : 'AI 编辑'}}
-        </button>
-      </view>
-      <textarea
-        class="textarea comment-textarea"
-        value="{{form.comment}}"
-        placeholder="先写一句简单评语，例如：内容完整，但时态要统一。"
-        auto-height
-        data-field="comment"
-        bindinput="onFieldInput"
-      ></textarea>
-      <view class="ai-edit-tip">AI 会结合分数、问题、建议和作文原文，把你写的一句话扩写成完整评语。</view>
-    </view>
-
-    <view class="card">
-      <view class="section-title">其他批改信息</view>
-      <view class="field compact">
-        <text class="label">硬性扣分（每行一条）</text>
-        <textarea
-          class="textarea auto-textarea"
-          value="{{form.deductions}}"
-          placeholder="没有可不填"
-          auto-height
-          data-field="deductions"
-          bindinput="onFieldInput"
-        ></textarea>
-      </view>
-      <view class="field compact">
-        <text class="label">教师备注（仅教师可见）</text>
-        <textarea
-          class="textarea auto-textarea"
-          value="{{form.teacherNote}}"
-          placeholder="仅自己查看的备注"
-          auto-height
-          data-field="teacherNote"
-          bindinput="onFieldInput"
-        ></textarea>
+      <view class="card">
+        <view class="section-title">扣分与备注</view>
+        <view class="field compact">
+          <text class="label">硬性扣分（每行一条）</text>
+          <textarea
+            class="textarea auto-textarea"
+            value="{{form.deductions}}"
+            placeholder="没有可不填"
+            auto-height
+            data-field="deductions"
+            bindinput="onFieldInput"
+          ></textarea>
+        </view>
+        <view class="field compact">
+          <text class="label">教师备注（仅教师可见）</text>
+          <textarea
+            class="textarea auto-textarea"
+            value="{{form.teacherNote}}"
+            placeholder="仅自己查看的备注"
+            auto-height
+            data-field="teacherNote"
+            bindinput="onFieldInput"
+          ></textarea>
+        </view>
       </view>
     </view>
 

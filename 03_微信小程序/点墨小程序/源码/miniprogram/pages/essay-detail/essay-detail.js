@@ -12,6 +12,8 @@ Page({
     essayId: '',
     loading: true,
     error: '',
+    activeTab: 'overview',
+    coveredCount: 0,
     batch: null,
     essay: null,
     result: null,
@@ -92,6 +94,7 @@ Page({
         annotatedHtml: buildAnnotatedEssayHtml(transcription, errors),
         reviewed,
         tierIndex,
+        coveredCount: pointsDetail.filter((point) => point.covered).length,
         imgReady: false,
         imageUrl: '',
         form: {
@@ -128,6 +131,42 @@ Page({
     this.setData({ tierIndex: Number(event.detail.value) });
   },
 
+  onTabChange(event) {
+    const tab = event.currentTarget.dataset.tab;
+    if (!tab || tab === this.data.activeTab) return;
+    this.setData({ activeTab: tab }, () => {
+      if (tab === 'essay') this.ensureEssayTab();
+    });
+  },
+
+  // 原文纠错面板默认隐藏（display:none），首次进入时补编辑器灌稿和批注测距
+  ensureEssayTab() {
+    if (!this.editorSynced) {
+      this.createSelectorQuery()
+        .select('#essayEditor')
+        .context((res) => {
+          this.editorContext = (res && res.context) || this.editorContext;
+          this.syncEssayEditor();
+        })
+        .exec();
+    }
+    if (!this.data.imageUrl || this.data.imgReady) return;
+    if (this.annoRatio) {
+      this.measureAnnoStage();
+      return;
+    }
+    // 个别机型图片在隐藏面板里不触发 bindload，用 getImageInfo 兜底拿原始尺寸
+    wx.getImageInfo({
+      src: this.data.imageUrl,
+      success: (res) => {
+        if (this.annoRatio || !res.width || !res.height) return;
+        this.annoRatio = { width: res.width, height: res.height };
+        this.measureAnnoStage();
+      },
+      fail: () => {}
+    });
+  },
+
   onEditorReady() {
     this.createSelectorQuery()
       .select('#essayEditor')
@@ -142,7 +181,10 @@ Page({
     if (!this.editorContext || !this.data.annotatedHtml) return;
     this.editorContext.setContents({
       html: this.data.annotatedHtml,
-      success: () => this.editorContext.scrollTop({ scrollTop: 0 })
+      success: () => {
+        this.editorSynced = true;
+        this.editorContext.scrollTop({ scrollTop: 0 });
+      }
     });
   },
 
@@ -164,7 +206,13 @@ Page({
     if (!Number.isInteger(index) || !this.data.form.pointsDetail[index]) return;
     this.setData({
       [`form.pointsDetail[${index}].covered`]: !!event.detail.value
-    });
+    }, () => this.updateCoveredCount());
+  },
+
+  updateCoveredCount() {
+    const covered = (this.data.form.pointsDetail || [])
+      .filter((point) => point.covered).length;
+    this.setData({ coveredCount: covered });
   },
 
   onErrorInput(event) {
@@ -247,12 +295,19 @@ Page({
     const detail = event.detail || {};
     if (!detail.width || !detail.height) return;
     this.annoRatio = { width: detail.width, height: detail.height };
+    this.measureAnnoStage(detail);
+  },
+
+  // 图片可能在隐藏面板里加载，届时量不到宽度；切到原文纠错页会再调一次
+  measureAnnoStage(detail) {
+    const ratio = detail || this.annoRatio;
+    if (!ratio) return;
     this.createSelectorQuery()
       .select('.anno-stage')
       .boundingClientRect((rect) => {
         const stageW = rect && rect.width ? rect.width : 0;
-        if (!stageW || this.annoRatio.width !== detail.width) return;
-        const stageH = stageW * detail.height / detail.width;
+        if (!stageW || !this.annoRatio || this.annoRatio.width !== ratio.width) return;
+        const stageH = stageW * ratio.height / ratio.width;
         this.setData({ imgReady: true, stageW, stageH }, () => this.layoutBoxes());
       })
       .exec();
