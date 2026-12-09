@@ -289,29 +289,30 @@
         </view>
         <view wx:if="{{!form.pointsDetail.length}}" class="muted detail-empty">暂无要点核对明细</view>
         <view wx:for="{{form.pointsDetail}}" wx:key="index" class="point-editor {{item.covered ? 'covered' : 'missed'}}">
-          <switch
-            class="point-switch"
-            checked="{{item.covered}}"
-            color="#059669"
+          <textarea
+            class="point-text"
+            value="{{item.point}}"
+            auto-height
             data-index="{{index}}"
-            bindchange="onPointCovered"
-          />
-          <view class="grow">
-            <input
-              class="edit-line point-input"
-              value="{{item.point}}"
-              data-index="{{index}}"
-              data-field="point"
-              bindinput="onPointInput"
-            />
-            <input
-              class="edit-line note-input"
+            data-field="point"
+            bindinput="onPointInput"
+          ></textarea>
+          <view class="point-foot">
+            <textarea
+              class="point-note"
               value="{{item.note}}"
               placeholder="补充覆盖情况说明"
+              auto-height
               data-index="{{index}}"
               data-field="note"
               bindinput="onPointInput"
-            />
+            ></textarea>
+            <view
+              class="point-chip {{item.covered ? 'on' : 'off'}}"
+              hover-class="hv-press"
+              data-index="{{index}}"
+              bindtap="onPointToggle"
+            >{{item.covered ? '已覆盖' : '未覆盖'}}</view>
           </view>
         </view>
       </view>

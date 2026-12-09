@@ -250,11 +250,12 @@ Page({
     });
   },
 
-  onPointCovered(event) {
+  onPointToggle(event) {
     const index = Number(event.currentTarget.dataset.index);
-    if (!Number.isInteger(index) || !this.data.form.pointsDetail[index]) return;
+    const point = this.data.form.pointsDetail[index];
+    if (!Number.isInteger(index) || !point) return;
     this.setData({
-      [`form.pointsDetail[${index}].covered`]: !!event.detail.value
+      [`form.pointsDetail[${index}].covered`]: !point.covered
     }, () => this.updateCoveredCount());
   },
 
