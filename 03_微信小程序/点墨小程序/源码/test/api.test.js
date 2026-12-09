@@ -227,6 +227,7 @@ test('批注定位：批改后自动定位、手动保存、纠错变化后过�
   assert.equal(essay.annotate.version, 1);
   assert.equal(essay.annotate.items.length, essay.ai.errors.length);
   assert.equal(essay.annotate.items[0].found, true);
+  assert.equal(essay.annotate.items[0].i, 0, 'items 必须带 i 供小程序按编号匹配');
   assert.equal(essay.annotateStale, false);
 
   const errorCount = essay.ai.errors.length;

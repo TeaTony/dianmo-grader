@@ -19,19 +19,27 @@ const COMMENT_EDIT_PROMPT = `你是拥有 15 年苏州高新区初三英语教�
 
 /* 错误定位用的提示词：只负责「这段话在图片的哪个位置」，与评分完全分开，
    不动 rubric.js 里的评分口径，避免为了拿坐标让分数漂移。
-   坐标口径与点墨 1.0 批注打印分支保持一致（归一化 0—1，左上角原点）。 */
-const LOCATE_PROMPT = `你是作文批改的标注助手。用户会给你一张学生手写作文的图片，以及一份错误清单。
-请为清单里的每一条找出它在图片上的位置，用归一化坐标返回。
+   定位策略：每条错误单独估 y/h（逐条独立目测，禁止按行距推算——实测模型
+   会输出等间距网格导致误差向下累计），水平方向用长 quote 锚定，服务端在
+   quote 内检索错误文本后按字符占比换算精确 x/w。 */
+const LOCATE_PROMPT = `你是作文批改的标注助手。给你一张学生手写作文的图片和一份错误清单，请为清单里每一条错误在图上定位。
 
-坐标规则：
-- 原点在图片左上角，x 向右、y 向下，取值 0 到 1。
-- x、y 是矩形左上角，w、h 是矩形宽高。
-- 矩形只覆盖错误片段本身（连同紧邻的标点），不要框整行、整段或整页。
-- 只框学生手写的那一处；同一片段在全文出现多次时，定位到语法、拼写真正出错的那一处。
-- 字迹看不清、或图片里找不到这段文字时，把 found 设为 false，不要猜。
+对每一条错误输出以下字段：
+- i：清单编号（从 0 开始）
+- y：错误所在那一行手写字的垂直中心，归一化 0—1（原点在图片左上角，y 向下）。每一行都要单独目测它在整张图里的位置，逐条独立估计，绝对不要按行距或行号推算
+- h：这一行手写字的高度，归一化 0—1，通常在 0.02 到 0.04 之间
+- quote：这一行里包含错误片段的一段连续文字：错误片段前面多带 2—4 个词、后面多带 2—4 个词或到行尾，必须逐字照抄原图
+- qx：quote 第一个字符左边缘的水平位置，归一化 0—1（左边缘是 0，右边缘是 1）
+- qw：quote 从第一个字符到最后一个字符的水平宽度，归一化 0—1
+- found：这条错误在图上找不到、或字迹看不清时为 false，其余为 true；找不到不要猜
 
-输出 JSON：{"items":[{"i":0,"x":0.12,"y":0.34,"w":0.18,"h":0.03,"found":true}]}
-i 必须与清单编号一致。只输出 JSON，不要解释。`;
+要求：
+- 只处理学生手写的内容，忽略印刷题号、横线、方框和页脚。
+- 同一片段出现多次时，选语法、拼写真正出错的那一处。
+- 输出前逐条自检：quote 逐字来自图中那一行；qx 到 qx+qw 正好套住 quote 这几个词；y 是这一行手写字的垂直中心。
+
+只输出 JSON，不要解释：
+{"items":[{"i":0,"y":0.27,"h":0.025,"quote":"some advise about how","qx":0.103,"qw":0.285,"found":true},{"i":1,"found":false}]}`;
 
 function config() {
   return {
@@ -313,14 +321,18 @@ function round4(value) {
 }
 
 function mockLocatedItems(errors) {
-  return errors.map((_, index) => ({
-    i: index,
-    found: true,
-    x: round4(0.08 + (index % 3) * 0.3),
-    y: round4(0.12 + Math.floor(index / 3) * 0.2),
-    w: 0.22,
-    h: 0.035
-  }));
+  // mock 直接造「模型应答」：每条错误自带 y/h 与引用片段，走同一套换算逻辑
+  return {
+    items: errors.map((error, index) => ({
+      i: index,
+      y: round4(0.12 + index * 0.08),
+      h: 0.025,
+      quote: String(error.text || ''),
+      qx: round4(0.08 + (index % 3) * 0.3),
+      qw: 0.2,
+      found: true
+    }))
+  };
 }
 
 function buildLocateUserText(errors) {
@@ -328,29 +340,72 @@ function buildLocateUserText(errors) {
     const fix = String(error.fix || '').trim() || '（删除）';
     return `${index + 1}. 原文：${error.text || ''} ｜ 应改为：${fix} ｜ 类型：${error.type || ''}`;
   }).join('\n');
-  return `错误清单（共 ${errors.length} 条，编号从 1 开始）：\n${listText}\n\n` +
-    '请逐条定位。返回的 i 用从 0 开始的编号（上面第 1 条对应 i=0）。';
+  return `错误清单（共 ${errors.length} 条，编号从 1 开始，「原文」就是图中学生手写的英文片段）：\n${listText}\n\n` +
+    '请先逐行抄录再逐条定位。返回的 i 用从 0 开始的编号（上面第 1 条对应 i=0）。';
 }
 
-/* 把 AI 返回的散列条目收敛成与错误清单一一对应的数组：found 或坐标非法的一律记为未找到。 */
-function normalizeLocatedItems(rawItems, errors) {
+/* 在 quote 里按「仅字母数字与撇号」归一化后检索错误片段，返回其在原始 quote 中的起始下标。
+   手写转录的空格、标点经常对不齐，不能直接 indexOf。返回 -1 表示找不到。 */
+function findInQuote(quote, needle) {
+  const source = String(quote || '');
+  const target = String(needle || '').toLowerCase().replace(/[^a-z0-9']/g, '');
+  if (!target) return -1;
+  const kept = [];
+  const map = [];
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i].toLowerCase();
+    if (/[a-z0-9']/.test(ch)) {
+      kept.push(ch);
+      map.push(i);
+    }
+  }
+  const idx = kept.join('').indexOf(target);
+  if (idx === -1) return -1;
+  return map[idx];
+}
+
+/* 把模型的「每条错误独立 y/h + 引用片段」换算成归一化框：
+   x/w 在 quote 内按有效字符占比线性插值；y/h 直接取模型对该行的独立目测值。
+   输出数组与错误清单一一对应并带 i；任何一环对不上就记为未找到。 */
+function normalizeLocatedItems(raw, errors) {
+  const payload = raw && typeof raw === 'object' ? raw : {};
   const byIndex = new Map();
-  (Array.isArray(rawItems) ? rawItems : []).forEach((item) => {
+  (Array.isArray(payload.items) ? payload.items : []).forEach((item) => {
     const index = Number(item && item.i);
     if (!Number.isInteger(index) || index < 0 || index >= errors.length || byIndex.has(index)) return;
     if (!item || item.found === false) return;
-    const x = numIn(item.x, 0, 1);
-    const y = numIn(item.y, 0, 1);
-    if (x === null || y === null) return;
+    const yCenter = numIn(item.y, 0, 1);
+    const glyphH = numIn(item.h, 0.008, 0.05) || 0.03;
+    const qx = numIn(item.qx, 0, 1);
+    const qw = numIn(item.qw, 0.01, 1);
+    const quote = String(item.quote || '');
+    const text = String(errors[index].text || '');
+    if (yCenter === null || qx === null || qw === null || !quote) return;
+    let start = findInQuote(quote, text);
+    if (start === -1) {
+      // 转录差异导致整段检索失败时，退回模型给的 start（若在 quote 范围内）
+      const hinted = Number(item.start);
+      if (Number.isInteger(hinted) && hinted >= 0 && hinted < quote.length) start = hinted;
+      else return;
+    }
+    const needle = text.toLowerCase().replace(/[^a-z0-9']/g, '');
+    const keptLen = quote.toLowerCase().replace(/[^a-z0-9']/g, '').length || 1;
+    // start 是原始下标，换算成「有效字符」占比再映射到 quote 宽度
+    const keptBefore = quote.slice(0, start).toLowerCase().replace(/[^a-z0-9']/g, '').length;
+    const widthRatio = Math.max(0.02, Math.min(1, needle.length / keptLen));
+    const x = qx + qw * (keptBefore / keptLen);
+    const w = qw * widthRatio;
+    const xClamped = Math.max(0, Math.min(x, 0.99));
     byIndex.set(index, {
+      i: index,
       found: true,
-      x: round4(x),
-      y: round4(y),
-      w: round4(numIn(item.w, 0.01, 1) || 0.15),
-      h: round4(numIn(item.h, 0.005, 0.5) || 0.03)
+      x: round4(xClamped),
+      y: round4(Math.max(0, Math.min(yCenter - glyphH / 2, 0.99))),
+      w: round4(Math.max(0.008, Math.min(w, 1 - xClamped))),
+      h: round4(glyphH)
     });
   });
-  const items = errors.map((_, index) => byIndex.get(index) || { found: false });
+  const items = errors.map((_, index) => byIndex.get(index) || { i: index, found: false });
   const locatedCount = items.filter((item) => item.found).length;
   return { items, locatedCount, missedCount: items.length - locatedCount };
 }
@@ -369,7 +424,7 @@ async function locateAnnotations(errors, imageUrl) {
     image,
     (value) => !!(value && Array.isArray(value.items))
   );
-  return normalizeLocatedItems(parsed.items, list);
+  return normalizeLocatedItems(parsed, list);
 }
 
 function normalizeChoiceText(value) {
