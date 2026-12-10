@@ -450,6 +450,27 @@ test('正文裁图能区分单页和双页答题卡', () => {
   assert.ok(Math.abs(spread.y / 1400 - 0.12) < 0.01);
 });
 
+test('侧拍照片按 EXIF 方向标签转正的映射与尺寸', () => {
+  const { orientationFix, normalizedSize } = require('../miniprogram/utils/image');
+  // 方向正确或未知时不转
+  assert.equal(orientationFix('up'), null);
+  assert.equal(orientationFix(undefined), null);
+  // 右横拍顺时针回 90 度，左横拍逆时针回 90 度，倒拍转 180 度
+  assert.deepEqual(orientationFix('right'), { angle: 90 });
+  assert.deepEqual(orientationFix('left'), { angle: -90 });
+  assert.deepEqual(orientationFix('down'), { angle: 180 });
+  // 镜像类等于同方向再加水平翻转
+  assert.deepEqual(orientationFix('up-mirrored'), { angle: 0, flipH: true });
+  assert.deepEqual(orientationFix('left-mirrored'), { angle: -90, flipH: true });
+
+  // 横存的竖拍：宽高互换回到竖向，未超上限不缩放
+  assert.deepEqual(normalizedSize(1200, 1600, orientationFix('right')), { width: 1600, height: 1200 });
+  // 倒拍不换向，超长边压到 2560
+  assert.deepEqual(normalizedSize(3024, 4032, orientationFix('down')), { width: 1920, height: 2560 });
+  // 未超上限时不缩放（只在实际要转正时才会进这个函数）
+  assert.deepEqual(normalizedSize(2000, 1500, null), { width: 2000, height: 1500 });
+});
+
 test('四个备选设想合并成一条任选两项的核心要点', () => {
   const { normalizeQuestion } = require('../cloudrun/src/ai');
   const result = normalizeQuestion({
