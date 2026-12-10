@@ -31,8 +31,13 @@
   </view>
 
   <view wx:elif="{{loading}}" class="card loading-card">
-    <view class="loading-dot"></view>
-    <text>正在连接云服务，更新后首次打开可能需要几十秒</text>
+    <view class="loading-row">
+      <view class="loading-dot"></view>
+      <text class="loading-text">{{waitHint}}</text>
+    </view>
+    <view class="progress loading-progress">
+      <view class="progress-inner" style="width: {{waitProgress}}%"></view>
+    </view>
   </view>
 
   <view wx:elif="{{error}}" class="card">

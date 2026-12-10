@@ -10,5 +10,6 @@ module.exports = {
   serviceName: 'dianmo',
   requestTimeout: 60000,
   coldStartTimeout: 30000,
+  coldStartMaxWait: 180000,
   retryDelay: 3000
 };

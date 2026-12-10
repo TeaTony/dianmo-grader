@@ -81,10 +81,20 @@
 
 .loading-card {
   display: flex;
+  flex-direction: column;
+  gap: 20rpx;
+  color: var(--ink-2);
+}
+
+.loading-row {
+  display: flex;
   align-items: center;
   justify-content: center;
   gap: 18rpx;
-  color: var(--ink-2);
+}
+
+.loading-progress {
+  width: 100%;
 }
 
 .loading-dot {

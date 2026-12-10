@@ -312,6 +312,48 @@ test('读取请求遇到冷启动系统错误后会自动重试一次', async ()
   }
 });
 
+test('首页连接在冷启动期间反复重试，服务就绪后返回', async () => {
+  const api = require('../miniprogram/utils/api');
+  const originalCall = app.call;
+  const originalRetryDelay = app.globalData.config.retryDelay;
+  app.globalData.config.retryDelay = 5;
+  let attempts = 0;
+  app.call = async () => {
+    attempts += 1;
+    if (attempts < 4) throw new Error('cloud.callContainer:fail 102002 system error');
+    return { ok: true, me: { authorized: true } };
+  };
+
+  try {
+    const body = await api.connect('/api/state', { maxWait: 15000 });
+    assert.equal(body.me.authorized, true);
+    assert.equal(attempts, 4, '102002 期间应继续重试而不是立刻报错');
+  } finally {
+    app.call = originalCall;
+    app.globalData.config.retryDelay = originalRetryDelay;
+  }
+});
+
+test('首页连接超过等待上限后报可读的超时提示', async () => {
+  const api = require('../miniprogram/utils/api');
+  const originalCall = app.call;
+  const originalRetryDelay = app.globalData.config.retryDelay;
+  app.globalData.config.retryDelay = 5;
+  app.call = async () => {
+    throw new Error('cloud.callContainer:fail request timeout');
+  };
+
+  try {
+    await assert.rejects(
+      api.connect('/api/state', { maxWait: 60 }),
+      /还没就绪/
+    );
+  } finally {
+    app.call = originalCall;
+    app.globalData.config.retryDelay = originalRetryDelay;
+  }
+});
+
 test('题目照片识别能完成上传和解析', async () => {
   const originalCall = app.call;
   const originalUploadFile = app.uploadFile;

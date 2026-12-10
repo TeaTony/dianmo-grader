@@ -46,6 +46,29 @@ async function get(path, data = {}, options = {}) {
   }
 }
 
+/* 云托管缩到 0 后冷启动要几十秒，期间请求会超时或报 102002。
+   首页连接用它反复重试，直到服务就绪或超过 coldStartMaxWait。 */
+async function connect(path, options = {}) {
+  const { maxWait, ...rest } = options;
+  const waitMs = maxWait || app.globalData.config.coldStartMaxWait;
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      const minutes = Math.max(1, Math.round(waitMs / 60000));
+      throw new Error(`云服务等了 ${minutes} 分钟还没就绪。可能是刚发布还没完成，过几分钟再打开。`);
+    }
+    try {
+      return await call(path, {}, 'GET', Object.assign({}, rest, {
+        timeout: Math.min(app.globalData.config.coldStartTimeout, remaining)
+      }));
+    } catch (error) {
+      if (!isRetryableReadError(error)) throw error;
+      await wait(Math.min(app.globalData.config.retryDelay, remaining));
+    }
+  }
+}
+
 function toast(title, icon = 'none') {
   wx.showToast({ title: String(title || '').slice(0, 18), icon, duration: 2200 });
 }
@@ -95,6 +118,7 @@ async function uploadImage(filePath, kind, batchId, onProgress) {
 module.exports = {
   call,
   get,
+  connect,
   toast,
   ensureLoaded,
   getTempUrls,

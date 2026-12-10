@@ -13,6 +13,9 @@ Page({
     batches: [],
     classes: [],
     deletingId: '',
+    waitSeconds: 0,
+    waitProgress: 0,
+    waitHint: '正在连接云服务…',
     stats: {
       batches: 0,
       essays: 0,
@@ -28,9 +31,44 @@ Page({
     this.load();
   },
 
+  onHide() {
+    this.stopWaitUi();
+  },
+
+  onUnload() {
+    this.stopWaitUi();
+  },
+
   async onPullDownRefresh() {
     await this.load();
     wx.stopPullDownRefresh();
+  },
+
+  /* 等待卡片：假进度条 + 已等待秒数。
+     前段走得快（10 秒内到 30%），之后放缓，上限 90%，成功后整卡消失。 */
+  startWaitUi() {
+    this.stopWaitUi();
+    this.waitStartedAt = Date.now();
+    this.tickWaitUi();
+    this.waitTimer = setInterval(() => this.tickWaitUi(), 500);
+  },
+
+  stopWaitUi() {
+    if (this.waitTimer) clearInterval(this.waitTimer);
+    this.waitTimer = null;
+  },
+
+  tickWaitUi() {
+    const seconds = Math.floor((Date.now() - this.waitStartedAt) / 1000);
+    const progress = seconds >= 90
+      ? 90
+      : seconds >= 10
+        ? 30 + Math.round((seconds - 10) * 0.8)
+        : seconds * 3;
+    let hint = '正在连接云服务…';
+    if (seconds >= 60) hint = `云服务启动比平时慢，已等待 ${seconds} 秒，可以先去忙别的`;
+    else if (seconds >= 15) hint = `云服务正在启动，已等待 ${seconds} 秒`;
+    this.setData({ waitSeconds: seconds, waitProgress: progress, waitHint: hint });
   },
 
   async load() {
@@ -43,8 +81,10 @@ Page({
       return;
     }
     this.setData({ loading: true, error: '' });
+    this.startWaitUi();
     try {
-      const body = await api.get('/api/state');
+      const body = await api.connect('/api/state');
+      this.stopWaitUi();
       const me = body.me || {};
       const batches = (body.batches || []).map((batch) => {
         const essayCount = Number(batch.essayCount) || 0;
@@ -72,6 +112,7 @@ Page({
       });
       this.loadClasses();
     } catch (error) {
+      this.stopWaitUi();
       this.setData({
         loading: false,
         error: error.message || String(error)
