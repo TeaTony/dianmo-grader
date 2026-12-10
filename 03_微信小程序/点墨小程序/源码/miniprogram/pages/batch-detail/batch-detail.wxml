@@ -118,9 +118,7 @@
         <view class="essay-title">{{item.identifier.title || '待识别作文'}}</view>
         <view class="essay-line">{{item.identifier.firstSentence || item.aiError || '尚未批改'}}</view>
         <view class="essay-tags">
-          <text class="pill {{item.status === 'done' || item.reviewed ? 'ok' : (item.status === 'error' ? 'danger' : '')}}">
-            {{item.statusText}}
-          </text>
+          <text class="pill {{item.status === 'done' || item.reviewed ? 'ok' : (item.status === 'error' ? 'danger' : '')}}">{{item.statusText}}</text>
           <text class="ai-note">AI 初评</text>
         </view>
         <view

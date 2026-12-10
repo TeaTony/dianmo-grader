@@ -72,14 +72,16 @@
   margin-top: 22rpx;
 }
 
+/* 原生 button 不吃 grid 均分（轨道会算丢页面右边距），按钮并排一律走 flex */
 .actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
   gap: 16rpx;
   margin-top: 22rpx;
 }
 
 .action-btn {
+  flex: 1;
+  min-width: 0;
   padding: 21rpx 12rpx;
   font-size: 25rpx;
 }
@@ -140,6 +142,7 @@
 .essay-tags {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8rpx;
   margin-top: 12rpx;
 }
