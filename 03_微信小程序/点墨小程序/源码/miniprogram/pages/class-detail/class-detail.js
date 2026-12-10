@@ -20,7 +20,13 @@ Page({
       seatNo: '',
       saving: false
     },
-    importing: false
+    importing: false,
+    // 粘贴名单导入弹层
+    paste: {
+      visible: false,
+      text: '',
+      importing: false
+    }
   },
 
   onLoad(options) {
@@ -168,14 +174,95 @@ Page({
     });
   },
 
-  /* ---------- Excel / CSV 名单导入 ---------- */
+  /* ---------- 名单导入：粘贴为主，聊天文件兜底 ---------- */
 
-  async importRoster() {
-    if (this.data.importing) return;
+  importRoster() {
+    if (this.data.importing || this.data.paste.importing) return;
+    wx.showActionSheet({
+      itemList: ['粘贴名单文字', '从聊天记录选表格文件'],
+      success: (result) => {
+        if (result.tapIndex === 0) this.openPaste();
+        else if (result.tapIndex === 1) this.pickRosterFile();
+      }
+    });
+  },
+
+  openPaste() {
+    this.setData({
+      paste: { visible: true, text: '', importing: false }
+    });
+  },
+
+  closePaste() {
+    this.setData({ 'paste.visible': false });
+  },
+
+  onPasteInput(event) {
+    this.setData({ 'paste.text': event.detail.value });
+  },
+
+  async submitPaste() {
+    const paste = this.data.paste;
+    if (paste.importing) return;
+    const text = String(paste.text || '').trim();
+    if (!text) {
+      api.toast('先粘贴名单文字');
+      return;
+    }
+    this.setData({ 'paste.importing': true });
+    try {
+      const body = await api.call('/api/student/import', {
+        classId: this.data.id,
+        filename: 'paste.txt',
+        text
+      });
+      this.setData({ 'paste.visible': false });
+      this.showImportResult(body);
+      await this.load();
+    } catch (error) {
+      api.toast(error.message || '导入失败');
+    } finally {
+      this.setData({ 'paste.importing': false });
+    }
+  },
+
+  showImportResult(body) {
+    const result = body.result || {};
+    if (!result.added && !result.merged) {
+      wx.showModal({
+        title: '没识别出姓名',
+        content: '每行要有一个 2—4 字的姓名，学号写在旁边也可以；表头会自动跳过。',
+        showCancel: false
+      });
+      return;
+    }
+    const lines = [`新增 ${result.added} 人`, `合并已有 ${result.merged} 人`];
+    if (result.skipped) lines.push(`跳过 ${result.skipped} 行`);
+    if (result.duplicateSeatNo) lines.push(`有 ${result.duplicateSeatNo} 个学号重复，请核对`);
+    wx.showModal({
+      title: '导入完成',
+      content: lines.join('，'),
+      showCancel: false
+    });
+  },
+
+  pickRosterFile() {
     if (!wx.chooseMessageFile) {
       api.toast('当前微信版本过低，请手动逐个添加');
       return;
     }
+    wx.showModal({
+      title: '从聊天记录选文件',
+      content: '先把名单表格发给任意聊天（推荐【文件传输助手】），再回来选中它。',
+      confirmText: '去选文件',
+      success: (result) => {
+        if (result.confirm) this.chooseRosterFile();
+      }
+    });
+  },
+
+  async chooseRosterFile() {
+    if (this.data.importing) return;
     try {
       const picked = await new Promise((resolve, reject) => {
         wx.chooseMessageFile({
@@ -210,15 +297,7 @@ Page({
         filename: file.name,
         dataBase64
       });
-      const result = body.result || {};
-      const lines = [`新增 ${result.added} 人`, `合并已有 ${result.merged} 人`];
-      if (result.skipped) lines.push(`跳过 ${result.skipped} 行`);
-      if (result.duplicateSeatNo) lines.push(`有 ${result.duplicateSeatNo} 个学号重复，请核对`);
-      wx.showModal({
-        title: '导入完成',
-        content: lines.join('，'),
-        showCancel: false
-      });
+      this.showImportResult(body);
       await this.load();
     } catch (error) {
       if (error && /cancel/i.test(error.errMsg || '')) return;

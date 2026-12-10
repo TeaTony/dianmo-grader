@@ -29,6 +29,10 @@
   margin: 12rpx 8rpx 0;
 }
 
+.paste-input {
+  height: 340rpx;
+}
+
 .list-head {
   margin: 34rpx 4rpx 18rpx;
 }

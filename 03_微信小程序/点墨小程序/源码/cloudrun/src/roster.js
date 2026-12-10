@@ -186,7 +186,8 @@ function looksLikeHeader(row) {
 }
 
 /* 一行里找姓名和学号：姓名取第一个匹配 2—4 字汉字的单元格，
-   学号在姓名附近（先右后左）取纯数字，避免把成绩列当学号。 */
+   学号在姓名附近（先右后左）取纯数字，避免把成绩列当学号。
+   传入前单元格已按空白拆开（见 importStudents）。 */
 function nameSeatOfRow(row) {
   const cells = row.map((cell) => String(cell || '').trim()).filter(Boolean);
   const nameIndex = cells.findIndex((cell) => NAME_PATTERN.test(cell) && !NOT_A_NAME.has(cell));
@@ -211,14 +212,20 @@ function nameSeatOfRow(row) {
 function importStudents(store, ownerKey, body) {
   const classId = cleanText(body.classId, 80);
   const dataBase64 = String(body.dataBase64 || '');
+  // 粘贴导入：小程序端把名单文字直接传上来，省掉聊天里选文件一步
+  const pasteText = body.text === undefined ? '' : String(body.text);
   return store.mutate(ownerKey, async (workspace) => {
     const klass = findClass(workspace, classId);
     if (!klass) fail('请先选择导入到哪个班级');
     let buffer;
-    try {
-      buffer = Buffer.from(dataBase64, 'base64');
-    } catch (_) {
-      fail('名单文件内容无法解析');
+    if (pasteText.trim()) {
+      buffer = Buffer.from(pasteText, 'utf8');
+    } else {
+      try {
+        buffer = Buffer.from(dataBase64, 'base64');
+      } catch (_) {
+        fail('名单文件内容无法解析');
+      }
     }
     if (!buffer || !buffer.length) fail('名单文件是空的');
     if (buffer.length > IMPORT_LIMIT) fail('名单文件超过 5MB，请删减后再导入');
@@ -233,8 +240,11 @@ function importStudents(store, ownerKey, body) {
     let merged = 0;
     let skipped = 0;
     const now = new Date().toISOString();
-    for (const row of rows) {
-      if (looksLikeHeader(row)) continue;
+    for (const rawRow of rows) {
+      // 单元格按空白拆开再识别：Excel 复制的「姓名\t学号」是一个合并单元格，
+      // 手打的「1 王小雨」也只有空格，拆开才能同时兼容两类输入。
+      const row = rawRow.flatMap((cell) => String(cell || '').split(/\s+/)).filter(Boolean);
+      if (!row.length || looksLikeHeader(row)) continue;
       const found = nameSeatOfRow(row);
       if (!found) {
         skipped += 1;
