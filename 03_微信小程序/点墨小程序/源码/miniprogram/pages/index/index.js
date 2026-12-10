@@ -86,7 +86,11 @@ Page({
       const body = await api.connect('/api/state');
       this.stopWaitUi();
       const me = body.me || {};
-      const batches = (body.batches || []).map((batch) => {
+      // 批次新的在前；迁移导入的数据会插在队首，这里统一按创建时间倒排
+      const batches = (body.batches || [])
+        .slice()
+        .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+        .map((batch) => {
         const essayCount = Number(batch.essayCount) || 0;
         const reviewed = Number(batch.reviewed) || 0;
         const done = Number(batch.graded) || 0;
@@ -247,7 +251,8 @@ function formatDate(value) {
   if (!value) return '';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
+  const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
-  return `${month}-${day}`;
+  return `${year}-${month}-${day}`;
 }
