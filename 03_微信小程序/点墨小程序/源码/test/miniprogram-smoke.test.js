@@ -471,6 +471,126 @@ test('删除批次会同时清理云端作文图片', async () => {
   });
 });
 
+test('保存题目修改后弹窗确认，整批按新题目重批', async () => {
+  const originalCall = app.call;
+  const originalShowModal = global.wx.showModal;
+  const originalShowToast = global.wx.showToast;
+  const originalTempUrls = global.wx.cloud.getTempFileURL;
+  const calls = [];
+  const modals = [];
+  const batchData = {
+    id: 'b_edit',
+    title: '旧题目',
+    shortTitle: '',
+    className: '九二班',
+    wordLimit: '',
+    format: '',
+    points: ['旧要点'],
+    gradeJob: { state: 'done', total: 1, completed: 1 },
+    essays: [{
+      id: 'e_1',
+      no: 1,
+      fileId: 'cloud://env/dianmo/f1.jpg',
+      status: 'done',
+      ai: { score: 18 },
+      review: null,
+      reviewed: false,
+      identifier: { title: 'T', firstSentence: 'F' },
+      studentId: ''
+    }]
+  };
+  app.call = async (route, options) => {
+    calls.push({ route, data: options && options.data });
+    if (route === '/api/batch/update') {
+      return { ok: true, batch: Object.assign({}, batchData, { title: '新题目', points: ['新要点'] }) };
+    }
+    if (route === '/api/grade/start') {
+      return {
+        ok: true,
+        batch: Object.assign({}, batchData, {
+          title: '新题目',
+          points: ['新要点'],
+          gradeJob: { state: 'running', total: 1, completed: 0 }
+        })
+      };
+    }
+    return { ok: true };
+  };
+  global.wx.showModal = (options) => {
+    modals.push(options);
+    options.success({ confirm: true });
+  };
+  global.wx.showToast = () => {};
+  global.wx.cloud.getTempFileURL = async ({ fileList }) => ({
+    fileList: fileList.map((item) => ({
+      status: 0,
+      fileID: item.fileID,
+      tempFileURL: 'https://example.com/x.jpg'
+    }))
+  });
+
+  const page = Object.assign({}, batchDetailPage, {
+    data: {
+      id: 'b_edit',
+      gradeState: 'done',
+      gradePercent: 100,
+      gradeText: '本批批改结束',
+      classes: [],
+      students: [],
+      batch: batchData,
+      essays: batchData.essays,
+      picked: [],
+      uploading: false,
+      starting: false,
+      edit: {
+        visible: true,
+        saving: false,
+        shortTitle: '',
+        title: '新题目',
+        classId: '',
+        className: '九二班',
+        wordLimit: '',
+        format: '',
+        points: ['新要点']
+      },
+      bindSheet: { visible: false, essayId: '', essayNo: 0, list: [] }
+    },
+    setData(patch) {
+      Object.keys(patch).forEach((key) => {
+        const parts = key.split('.');
+        let target = this.data;
+        for (let index = 0; index < parts.length - 1; index += 1) {
+          target = target[parts[index]];
+        }
+        target[parts[parts.length - 1]] = patch[key];
+      });
+    },
+    schedulePoll() {},
+    async load() {}
+  });
+
+  try {
+    await page.saveEdit();
+    // 弹窗确认后 startRegrade 异步发起，等它的请求落账
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(calls.some((item) => item.route === '/api/batch/update'), '保存应调用 batch/update');
+    assert.equal(modals.length, 1, '有已出分作文时应弹窗询问是否重批');
+    assert.match(modals[0].title, /重新批改/);
+    const start = calls.find((item) => item.route === '/api/grade/start');
+    assert.ok(start, '确认后应发起整批重批');
+    assert.equal(start.data.regrade, true, '重批必须带 regrade 标记');
+    assert.equal(start.data.imageUrls.e_1, 'https://example.com/x.jpg');
+    assert.equal(page.data.gradeState, 'running');
+    assert.equal(page.data.edit.visible, false, '保存后应收回编辑区');
+    assert.equal(page.data.starting, false, '重批发起后按钮状态要收回');
+  } finally {
+    app.call = originalCall;
+    global.wx.showModal = originalShowModal;
+    global.wx.showToast = originalShowToast;
+    global.wx.cloud.getTempFileURL = originalTempUrls;
+  }
+});
+
 test('WXML 标签成对闭合', () => {
   const pageRoot = path.join(root, 'miniprogram', 'pages');
   fs.readdirSync(pageRoot).forEach((page) => {

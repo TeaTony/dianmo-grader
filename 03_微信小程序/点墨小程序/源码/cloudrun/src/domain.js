@@ -221,14 +221,18 @@ async function registerEssay(store, ownerKey, body) {
   });
 }
 
-async function startGrade(store, ownerKey, batchId, imageUrls) {
+async function startGrade(store, ownerKey, batchId, imageUrls, options = {}) {
   const mutation = await store.mutate(ownerKey, (workspace) => {
     const batch = findBatch(workspace, batchId);
     if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
     if (batch.gradeJob && batch.gradeJob.state === 'running') {
       return { alreadyRunning: true, batch: publicBatch(batch) };
     }
-    const candidates = batch.essays.filter((essay) => essay.status === 'pending' || essay.status === 'error');
+    // regrade：题目/要求改过后整批重来，已出分（含手工修订）的结果一并作废
+    const regrade = !!options.regrade;
+    const candidates = regrade
+      ? batch.essays.slice()
+      : batch.essays.filter((essay) => essay.status === 'pending' || essay.status === 'error');
     if (!candidates.length) {
       throw Object.assign(new Error('没有待批改的作文'), { status: 400 });
     }
@@ -239,6 +243,14 @@ async function startGrade(store, ownerKey, batchId, imageUrls) {
       }
       essay.status = 'queued';
       essay.aiError = '';
+      if (regrade) {
+        essay.ai = null;
+        essay.review = null;
+        essay.reviewed = false;
+        essay.annotate = null;
+        essay.annotateError = '';
+        essay.identifier = { title: '', firstSentence: '' };
+      }
     });
     batch.gradeJob = {
       state: 'running',

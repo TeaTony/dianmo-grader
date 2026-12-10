@@ -367,6 +367,105 @@ test('批改没有在跑时续期接口不写入', async () => {
   assert.equal(refreshed.body.updated, 0);
 });
 
+test('编辑题目后重批：regrade 按新题目出分，旧的手工修订作废', async () => {
+  const created = await request('POST', '/api/batch/create', {
+    title: '原题目：An old thing',
+    points: ['原要点一', '原要点二']
+  });
+  assert.equal(created.status, 200);
+  const batchId = created.body.batch.id;
+
+  const ticket = await request('POST', '/api/upload/ticket', { kind: 'essay', batchId, ext: 'jpg' });
+  const fileId = `cloud://test-env.bucket/${ticket.body.path}`;
+  const registered = await request('POST', '/api/essay/register', {
+    batchId,
+    fileId,
+    imageUrl: 'http://127.0.0.1:9999/regrade.jpg',
+    fileName: 'regrade-test.jpg'
+  });
+  assert.equal(registered.status, 200);
+  const essayId = registered.body.essay.id;
+
+  const firstStart = await request('POST', '/api/grade/start', {
+    batchId,
+    imageUrls: { [essayId]: 'http://127.0.0.1:9999/regrade.jpg' }
+  });
+  assert.equal(firstStart.status, 200);
+
+  let batch;
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const status = await request('GET', `/api/grade/status?batchId=${encodeURIComponent(batchId)}`);
+    batch = status.body.batch;
+    if (batch.gradeJob.state === 'done') break;
+  }
+  assert.equal(batch.gradeJob.state, 'done');
+  assert.equal(batch.essays[0].ai.pointsDetail.length, 2);
+
+  const result = batch.essays[0].ai;
+  const reviewed = await request('POST', '/api/review', {
+    batchId,
+    essayId,
+    review: {
+      score: result.score,
+      tier: result.tier,
+      dimensions: result.dimensions,
+      comment: '手工修订',
+      deductions: result.deductions,
+      problems: result.problems,
+      suggestions: result.suggestions,
+      pointsDetail: result.pointsDetail,
+      errors: result.errors,
+      transcription: result.transcription,
+      confirmed: true
+    }
+  });
+  assert.equal(reviewed.status, 200);
+  assert.equal(reviewed.body.essay.reviewed, true);
+
+  const updated = await request('POST', '/api/batch/update', {
+    id: batchId,
+    title: '新题目：A Chinese Cultural Activity Center',
+    className: '九二班',
+    wordLimit: '80—100 词',
+    format: '书信/邮件',
+    points: ['新要点一', '新要点二', '新要点三']
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.batch.title, '新题目：A Chinese Cultural Activity Center');
+  assert.equal(updated.body.batch.points.length, 3);
+
+  // 不带 regrade 时已出分的作文不算待批改
+  const plainStart = await request('POST', '/api/grade/start', {
+    batchId,
+    imageUrls: { [essayId]: 'http://127.0.0.1:9999/regrade.jpg' }
+  });
+  assert.equal(plainStart.status, 400);
+
+  const reStart = await request('POST', '/api/grade/start', {
+    batchId,
+    imageUrls: { [essayId]: 'http://127.0.0.1:9999/regrade.jpg' },
+    regrade: true
+  });
+  assert.equal(reStart.status, 200);
+  assert.equal(reStart.body.batch.gradeJob.state, 'running');
+  assert.equal(reStart.body.batch.essays[0].status, 'queued');
+  assert.equal(reStart.body.batch.essays[0].reviewed, false, '重批应作废手工修订');
+  assert.ok(!reStart.body.batch.essays[0].ai, '重批应清掉旧 AI 结果');
+
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const status = await request('GET', `/api/grade/status?batchId=${encodeURIComponent(batchId)}`);
+    batch = status.body.batch;
+    if (batch.gradeJob.state === 'done') break;
+  }
+  assert.equal(batch.gradeJob.state, 'done');
+  assert.equal(batch.essays[0].status, 'done');
+  assert.equal(batch.essays[0].ai.pointsDetail.length, 3, '重批应按新要点数量出分');
+  assert.equal(batch.essays[0].ai.pointsDetail[0].point, '新要点一');
+  assert.equal(batch.essays[0].reviewed, false);
+});
+
 test('批次短标题：显式传入优先，未传时自动生成', async () => {
   const named = await request('POST', '/api/batch/create', {
     title: '你校将开设一个中国文化活动中心，假设你是李华',

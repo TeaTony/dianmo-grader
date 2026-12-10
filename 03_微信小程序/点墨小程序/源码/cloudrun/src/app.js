@@ -231,7 +231,9 @@ function createHandler(store) {
       }
 
       if (url.pathname === '/api/grade/start' && req.method === 'POST') {
-        const batch = await domain.startGrade(store, auth.ownerKey, body.batchId, body.imageUrls || {});
+        const batch = await domain.startGrade(store, auth.ownerKey, body.batchId, body.imageUrls || {}, {
+          regrade: !!body.regrade
+        });
         return sendJson(res, 200, { ok: true, batch });
       }
 

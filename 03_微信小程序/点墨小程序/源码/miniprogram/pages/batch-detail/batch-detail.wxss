@@ -4,6 +4,132 @@
     #fff;
 }
 
+.head-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10rpx;
+  flex: none;
+}
+
+/* 胶囊当按钮：编辑 / 收起共用一个位置 */
+.edit-pill {
+  padding: 7rpx 18rpx;
+}
+
+.edit-pill::after {
+  border: 0;
+}
+
+/* ---------- 题目与要求编辑 ---------- */
+
+.edit-first {
+  margin-top: 4rpx;
+}
+
+.title-input {
+  min-height: 120rpx;
+  padding: 22rpx;
+}
+
+.class-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.class-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.two-col {
+  display: flex;
+  gap: 18rpx;
+}
+
+.two-col .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.point-edit-list {
+  margin-top: 4rpx;
+}
+
+.point-edit-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14rpx;
+  margin-top: 14rpx;
+}
+
+.point-no {
+  width: 48rpx;
+  height: 48rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 15rpx;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 23rpx;
+  font-weight: 750;
+}
+
+/* 原生 textarea 在 flex 行里不吃 flex:1，必须套一层弹性容器撑宽 */
+.point-input-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.point-input {
+  width: 100%;
+  min-height: 88rpx;
+  padding: 16rpx 18rpx;
+  border-color: #dbe4f1;
+  background: #fff;
+  font-size: 27rpx;
+  line-height: 1.6;
+}
+
+.remove-point {
+  height: 48rpx;
+  margin-top: 20rpx;
+  padding: 0 16rpx;
+  flex: none;
+  display: flex;
+  align-items: center;
+  border-radius: 14rpx;
+  background: #fff;
+  color: var(--ink-3);
+  border: 1rpx solid var(--line);
+  font-size: 22rpx;
+  font-weight: 550;
+}
+
+.add-point {
+  margin-top: 16rpx;
+  padding: 15rpx;
+  background: #fff;
+  color: var(--blue);
+  border: 1rpx dashed #aecbfa;
+  font-size: 24rpx;
+}
+
+.edit-actions {
+  display: flex;
+  gap: 16rpx;
+  margin-top: 28rpx;
+}
+
+.edit-hint {
+  margin-top: 14rpx;
+  text-align: center;
+}
+
 .meta-line {
   margin-top: 8rpx;
 }

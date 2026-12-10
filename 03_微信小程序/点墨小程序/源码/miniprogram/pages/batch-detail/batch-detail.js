@@ -25,6 +25,18 @@ Page({
     gradeText: '',
     // 名单与统计：batch/get 一起返回
     students: [],
+    classes: [],
+    edit: {
+      visible: false,
+      saving: false,
+      shortTitle: '',
+      title: '',
+      classId: '',
+      className: '',
+      wordLimit: '',
+      format: '',
+      points: ['']
+    },
     bindSheet: {
       visible: false,
       essayId: '',
@@ -69,7 +81,7 @@ Page({
     if (!this.data.id) return;
     try {
       const body = await api.get('/api/batch/get', { id: this.data.id });
-      this.setData({ students: body.students || [] });
+      this.setData({ students: body.students || [], classes: body.classes || [] });
       this.applyBatch(body.batch);
       if (body.batch.gradeJob && body.batch.gradeJob.state === 'running') {
         this.schedulePoll();
@@ -181,23 +193,193 @@ Page({
       return;
     }
     this.setData({ starting: true });
+    await this.beginGrade(pending, false, () => this.setData({ starting: false }));
+  },
+
+  /* 按新题目整批重批：服务端会作废旧评分和手工修订 */
+  async startRegrade() {
+    const targets = this.data.essays.filter((essay) => essay.fileId);
+    if (!targets.length) return;
+    this.setData({ starting: true });
+    await this.beginGrade(targets, true, () => this.setData({ starting: false }));
+  },
+
+  async beginGrade(targets, regrade, resetLoading) {
     try {
-      const urlMap = await api.getTempUrls(pending.map((essay) => essay.fileId));
+      const urlMap = await api.getTempUrls(targets.map((essay) => essay.fileId));
       const imageUrls = {};
-      pending.forEach((essay) => {
+      targets.forEach((essay) => {
         if (urlMap[essay.fileId]) imageUrls[essay.id] = urlMap[essay.fileId];
       });
-      await api.call('/api/grade/start', {
+      const body = await api.call('/api/grade/start', {
         batchId: this.data.id,
-        imageUrls
+        imageUrls,
+        regrade
       });
       this.setData({ starting: false, gradeState: 'running' });
+      this.applyBatch(body.batch);
       this.urlRefreshedAt = Date.now();
       this.schedulePoll(100);
     } catch (error) {
-      this.setData({ starting: false });
+      resetLoading();
       api.toast(error.message || '无法开始批改');
     }
+  },
+
+  /* ---------- 编辑题目与要求 ---------- */
+
+  startEdit() {
+    const batch = this.data.batch || {};
+    this.setData({
+      edit: {
+        visible: true,
+        saving: false,
+        shortTitle: batch.shortTitle || '',
+        title: batch.title || '',
+        classId: batch.classId || '',
+        className: batch.className || '',
+        wordLimit: batch.wordLimit || '',
+        format: batch.format || '',
+        points: (batch.points || []).length ? batch.points.slice() : ['']
+      }
+    });
+  },
+
+  cancelEdit() {
+    this.setData({ 'edit.visible': false });
+  },
+
+  toggleEdit() {
+    if (this.data.edit.visible) this.cancelEdit();
+    else this.startEdit();
+  },
+
+  onEditInput(event) {
+    const field = event.currentTarget.dataset.field;
+    if (!field) return;
+    this.setData({ [`edit.${field}`]: event.detail.value });
+  },
+
+  onEditPointInput(event) {
+    const index = Number(event.currentTarget.dataset.index);
+    this.setData({ [`edit.points[${index}]`]: event.detail.value });
+  },
+
+  onEditAddPoint() {
+    this.setData({ 'edit.points': this.data.edit.points.concat(['']) });
+  },
+
+  onEditRemovePoint(event) {
+    const index = Number(event.currentTarget.dataset.index);
+    const points = this.data.edit.points.slice();
+    if (points.length === 1) points[0] = '';
+    else points.splice(index, 1);
+    this.setData({ 'edit.points': points });
+  },
+
+  /* 班级：与首页一致，有名单先弹选择，再留手动输入兜底 */
+  editPickClass() {
+    const classes = this.data.classes;
+    if (!classes.length) {
+      this.promptEditClassName();
+      return;
+    }
+    const names = classes.slice(0, 5).map((item) => item.name);
+    wx.showActionSheet({
+      itemList: names.concat(['手动输入…']),
+      success: (res) => {
+        if (res.tapIndex < names.length) {
+          const chosen = classes[res.tapIndex];
+          this.setData({ 'edit.classId': chosen.id, 'edit.className': chosen.name });
+        } else {
+          this.promptEditClassName();
+        }
+      }
+    });
+  },
+
+  promptEditClassName() {
+    wx.showModal({
+      title: '填写班级',
+      content: this.data.edit.className || '',
+      editable: true,
+      placeholderText: '如 九二班',
+      success: (res) => {
+        if (!res.confirm) return;
+        const name = String(res.content || '').trim();
+        if (!name) {
+          api.toast('班级名不能为空');
+          return;
+        }
+        this.setData({ 'edit.classId': '', 'edit.className': name });
+      }
+    });
+  },
+
+  async saveEdit() {
+    if (this.data.edit.saving) return;
+    const batch = this.data.batch || {};
+    const title = this.data.edit.title.trim();
+    const points = this.data.edit.points.map((point) => String(point).trim()).filter(Boolean);
+    if (!title) {
+      api.toast('请填写作文题目');
+      return;
+    }
+    if (!points.length) {
+      api.toast('请至少填写一个核心要点');
+      return;
+    }
+    const patch = {
+      id: this.data.id,
+      title,
+      shortTitle: this.data.edit.shortTitle.trim(),
+      wordLimit: this.data.edit.wordLimit.trim(),
+      format: this.data.edit.format.trim(),
+      points
+    };
+    const origClassId = batch.classId || '';
+    const origClassName = batch.className || '';
+    const classId = this.data.edit.classId || '';
+    const className = this.data.edit.className.trim();
+    if (classId !== origClassId) {
+      patch.classId = classId;
+      if (!classId) patch.className = className;
+    } else if (!classId && className !== origClassName) {
+      patch.className = className;
+    }
+
+    this.setData({ 'edit.saving': true });
+    try {
+      const body = await api.call('/api/batch/update', patch);
+      const relevant = patch.title !== (batch.title || '')
+        || patch.wordLimit !== (batch.wordLimit || '')
+        || patch.format !== (batch.format || '')
+        || JSON.stringify(patch.points) !== JSON.stringify(batch.points || []);
+      this.setData({ 'edit.visible': false, 'edit.saving': false });
+      this.applyBatch(body.batch);
+      api.toast('已保存', 'success');
+      if (relevant) this.askRegrade(body.batch);
+    } catch (error) {
+      this.setData({ 'edit.saving': false });
+      api.toast(error.message || '保存失败');
+    }
+  },
+
+  /* 题目/要求改了才问；一篇都没出分时不用问，直接点「开始批改」就行 */
+  askRegrade(batch) {
+    if (this.data.gradeState === 'running') return;
+    const essays = batch.essays || [];
+    const done = essays.filter((essay) => essay.status === 'done').length;
+    if (!essays.length || !done) return;
+    wx.showModal({
+      title: '按新题目重新批改？',
+      content: `题目或评分要求已更新。要把这批 ${essays.length} 篇作文按新题目重新批改吗？之前的手工修改会被覆盖。`,
+      confirmText: '重新批改',
+      cancelText: '暂不',
+      success: (result) => {
+        if (result.confirm) this.startRegrade();
+      }
+    });
   },
 
   schedulePoll(delay = 2200) {
