@@ -26,6 +26,13 @@ global.App = (definition) => { app = definition; };
 global.getApp = () => app;
 global.Page = (definition) => { pages.push(definition); };
 
+// Node 里没有 canvas，裁图在模块边界打桩；页面加载时解构到的就是这个桩。
+const imageUtil = require('../miniprogram/utils/image');
+imageUtil.cropEssayImage = async () => ({
+  tempFilePath: '/tmp/cropped.jpg',
+  crop: { page: 1 }
+});
+
 test('小程序脚本可以加载并注册七个页面', () => {
   require('../miniprogram/app');
   assert.ok(app);
@@ -202,38 +209,10 @@ test('上传作文登记时同时回传 cloudPath', async () => {
     throw new Error(`未模拟接口：${route}`);
   };
 
-  const canvas = {
-    getContext() {
-      return {
-        fillRect() {},
-        drawImage() {},
-        getImageData(x, y, width, height) {
-          return { data: new Uint8ClampedArray(width * height * 4).fill(255) };
-        }
-      };
-    },
-    createImage() {
-      const image = {};
-      Object.defineProperty(image, 'src', {
-        set() {
-          setTimeout(() => image.onload(), 0);
-        }
-      });
-      return image;
-    }
-  };
-  const selectorQuery = {
-    in() { return this; },
-    select() { return this; },
-    fields() { return this; },
-    exec(callback) { callback([{ node: canvas }]); }
-  };
+  // 裁图已在模块边界打桩（见文件头），这里只需要选图和云上传两个真实交互
   global.wx.chooseMedia = async () => ({
     tempFiles: [{ tempFilePath: '/tmp/original.jpg' }]
   });
-  global.wx.getImageInfo = ({ success }) => success({ width: 1000, height: 1400 });
-  global.wx.createSelectorQuery = () => selectorQuery;
-  global.wx.canvasToTempFilePath = ({ success }) => success({ tempFilePath: '/tmp/cropped.jpg' });
   global.wx.cloud.uploadFile = ({ success }) => success({ fileID: fileId });
   global.wx.cloud.getTempFileURL = async () => ({
     fileList: [{ status: 0, fileID: fileId, tempFileURL: 'https://example.myqcloud.com/upload.jpg' }]
