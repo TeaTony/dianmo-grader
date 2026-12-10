@@ -17,7 +17,9 @@
   border: 1rpx solid var(--line);
   padding: 14rpx 22rpx;
   font-size: 24rpx;
-  flex-shrink: 0;
+  width: auto !important;
+  min-width: 0 !important;
+  flex: none;
 }
 
 .avg-value {
