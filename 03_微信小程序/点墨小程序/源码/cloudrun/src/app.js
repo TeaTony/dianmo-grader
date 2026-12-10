@@ -3,6 +3,7 @@
 const { authenticate } = require('./auth');
 const { parseQuestion, editComment } = require('./ai');
 const { effectiveResult } = require('./result');
+const { importState } = require('./import-once');
 const { uid, sendJson, readJsonBody, cleanText } = require('./util');
 const domain = require('./domain');
 const roster = require('./roster');
@@ -55,7 +56,12 @@ function createHandler(store) {
     }
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/api/health') {
-      return sendJson(res, 200, { ok: true, service: 'dianmo-cloudrun', at: new Date().toISOString() });
+      return sendJson(res, 200, {
+        ok: true,
+        service: 'dianmo-cloudrun',
+        at: new Date().toISOString(),
+        importState: importState()
+      });
     }
 
     const auth = authenticate(req);

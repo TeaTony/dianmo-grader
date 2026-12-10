@@ -5,3 +5,5 @@ cloudrun/data/
 project.private.config.json
 # 合成测试图，没有任何测试引用，只留本机
 test-fixtures/
+# 平台数据迁移导入包（含学生名单与成绩），2026-12-10 一次性迁移用
+cloudrun/import-payload*.json
