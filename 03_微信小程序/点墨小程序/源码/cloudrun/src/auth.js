@@ -22,7 +22,7 @@ function extractOpenid(req) {
   return '';
 }
 
-function authenticate(req) {
+async function authenticate(req, access) {
   const openid = extractOpenid(req);
   if (!openid) {
     return {
@@ -43,13 +43,14 @@ function authenticate(req) {
   }
   const allowed = allowedOpenids();
   const allowAll = process.env.DIANMO_ALLOW_ALL === '1';
-  const authorized = allowAll || allowed.has(openid);
+  const inAccessList = access ? await access.isAllowed(openid) : false;
+  const authorized = allowAll || allowed.has(openid) || inAccessList;
   return {
     ok: true,
     authorized,
     openid,
     ownerKey: sha256(openid),
-    error: authorized ? '' : '当前微信尚未加入点墨邀请名单'
+    error: authorized ? '' : '当前微信尚未加入点墨，输入口令即可使用'
   };
 }
 

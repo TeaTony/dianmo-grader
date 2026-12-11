@@ -1,6 +1,7 @@
 'use strict';
 
 const { authenticate } = require('./auth');
+const { handleAccessJoin } = require('./access');
 const { parseQuestion, editComment } = require('./ai');
 const { effectiveResult } = require('./result');
 const { importState } = require('./import-once');
@@ -48,7 +49,7 @@ function imageUrlAllowed(value) {
   }
 }
 
-function createHandler(store) {
+function createHandler(store, access) {
   return async function handler(req, res) {
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -64,8 +65,20 @@ function createHandler(store) {
       });
     }
 
-    const auth = authenticate(req);
+    const auth = await authenticate(req, access);
     if (!auth.ok) return sendJson(res, 401, { ok: false, error: auth.error });
+
+    /* 口令加入：未授权老师自助进入的通道，放在授权门槛之前 */
+    if (url.pathname === '/api/access/join' && req.method === 'POST') {
+      let joinBody;
+      try {
+        joinBody = await readJsonBody(req);
+      } catch (error) {
+        return sendJson(res, error.status || 400, errorPayload(error));
+      }
+      const result = await handleAccessJoin({ access, openid: auth.openid, body: joinBody });
+      return sendJson(res, result.status, result.payload);
+    }
 
     if (url.pathname === '/api/state') {
       if (!auth.authorized) {

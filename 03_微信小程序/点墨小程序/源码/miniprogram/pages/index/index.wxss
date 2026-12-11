@@ -114,6 +114,20 @@
   margin-top: 26rpx;
 }
 
+.join-form {
+  margin-top: 20rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+
+.join-input {
+  padding: 18rpx 22rpx;
+  border-radius: 14rpx;
+  background: #f8fafd;
+  font-size: 28rpx;
+}
+
 .openid-box {
   margin: 24rpx 0 18rpx;
   padding: 22rpx;

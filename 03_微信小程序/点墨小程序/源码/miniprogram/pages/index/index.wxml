@@ -47,11 +47,15 @@
   </view>
 
   <view wx:elif="{{!authorized}}" class="card invite-card">
-    <view class="section-title">当前微信还未加入邀请名单</view>
-    <view class="muted invite-copy">点墨仅开放给受邀教师。把下方识别码发给管理员，加入后重新进入即可。</view>
+    <view class="section-title">凭口令加入</view>
+    <view class="join-form">
+      <input class="join-input" placeholder="你的名字" value="{{joinName}}" bindinput="onJoinName" />
+      <input class="join-input" placeholder="口令" value="{{joinCode}}" bindinput="onJoinCode" />
+      <button class="btn-primary" loading="{{joining}}" bindtap="joinAccess">加入</button>
+    </view>
     <view class="openid-box">{{openid || '暂未获取到识别码'}}</view>
-    <button class="btn-primary" bindtap="copyOpenid">复制识别码</button>
-    <button class="btn-ghost retry-btn" bindtap="retry">我已被加入，刷新</button>
+    <button class="btn-ghost retry-btn" bindtap="copyOpenid">复制识别码发给管理员</button>
+    <button class="btn-ghost retry-btn" bindtap="retry">我已被开通，刷新</button>
   </view>
 
   <block wx:else>

@@ -169,12 +169,32 @@ wxcloud run:deploy "<本项目>/cloudrun" \
 
 ### 6. 加入教师
 
-教师首次打开小程序时，未加入名单会在首页看到自己的 OpenID 识别码。
+默认走口令：管理员把口令发给老师，老师在小程序首页输口令＋名字即自动加入，无需改后台。
+
+口令配置（云托管环境变量，多个用英文逗号分隔）：
+
+- `DIANMO_ACCESS_CODES`：当前有效的口令，例 `CLASS2026,ENGTEAM26`。换口令改这里即可，老老师不受影响。
+- `DIANMO_ALLOWED_OPENIDS`：OpenID 白名单，保留作为管理员通道（老师没有口令时仍可复制识别码走人工开通）。
+
+加入名单存在 MySQL 表 `dianmo_access`（openid、名字、口令哈希、加入时间）。移除某位老师：
+
+```sql
+DELETE FROM dianmo_access WHERE openid = '<识别码>';
+```
+
+查询名单：`SELECT display_name, openid, joined_at FROM dianmo_access ORDER BY joined_at;`（本地文件模式存 `DIANMO_STORE_DIR/access.json`）。
+
+错 8 次口令会限流 15 分钟；加错的名字重新输口令提交即可覆盖。
+
+兜底（无口令时的人工流程）：
 
 1. 教师复制识别码发给管理员。
 2. 管理员加入 `DIANMO_ALLOWED_OPENIDS`，多个值用英文逗号分隔。
-3. 重新发布或更新云托管环境变量。
-4. 教师重新进入小程序。
+3. 同一份名单追加登记到本地 `cloudrun/.env`（已加 .gitignore 不入库；环境变量被误清时照此贴回控制台）。
+4. 重新发布或更新云托管环境变量。
+5. 教师重新进入小程序。
+
+正常发布不会动环境变量：`wxcloud run:deploy` 不带 `--envParams` 就不改线上值，只有控制台删服务重建或带旧值 `--envParams` 发布才会丢名单。首次配置口令需要带 `--envParams` 或在控制台设置一次 `DIANMO_ACCESS_CODES`。
 
 ### 7. 上传与发布体验版
 

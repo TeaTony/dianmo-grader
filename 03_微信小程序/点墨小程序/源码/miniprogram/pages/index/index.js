@@ -16,6 +16,9 @@ Page({
     waitSeconds: 0,
     waitProgress: 0,
     waitHint: '正在连接云服务…',
+    joining: false,
+    joinName: '',
+    joinCode: '',
     stats: {
       batches: 0,
       essays: 0,
@@ -240,6 +243,32 @@ Page({
       data: this.data.openid,
       success: () => api.toast('已复制，请发给管理员加入名单', 'success')
     });
+  },
+
+  onJoinName(event) {
+    this.setData({ joinName: event.detail.value });
+  },
+
+  onJoinCode(event) {
+    this.setData({ joinCode: event.detail.value });
+  },
+
+  async joinAccess() {
+    if (this.data.joining) return;
+    const name = String(this.data.joinName || '').trim();
+    const code = String(this.data.joinCode || '').trim();
+    if (!name) return api.toast('请填写名字');
+    if (!code) return api.toast('请输入口令');
+    this.setData({ joining: true });
+    try {
+      await api.call('/api/access/join', { code, displayName: name });
+      api.toast('已加入', 'success');
+      await this.load();
+    } catch (error) {
+      api.toast(error.message || '加入失败');
+    } finally {
+      this.setData({ joining: false });
+    }
   },
 
   retry() {
