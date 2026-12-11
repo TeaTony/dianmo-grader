@@ -46,8 +46,7 @@ test('小程序脚本可以加载并注册七个页面', () => {
   require('../miniprogram/pages/classes/classes');
   require('../miniprogram/pages/class-detail/class-detail');
   require('../miniprogram/pages/student-profile/student-profile');
-  require('../miniprogram/pages/access-admin/access-admin');
-  assert.equal(pages.length, 8);
+  assert.equal(pages.length, 7);
   assert.ok(essayDetailPage);
   assert.ok(pages[4].load, '班级页应可加载');
   assert.ok(pages[5].load, '班级名单页应可加载');
@@ -657,8 +656,12 @@ test('保存题目修改后弹窗确认，整批按新题目重批', async () =>
 
 test('WXML 标签成对闭合', () => {
   const pageRoot = path.join(root, 'miniprogram', 'pages');
-  fs.readdirSync(pageRoot).forEach((page) => {
-    const file = path.join(pageRoot, page, `${page}.wxml`);
+  // 只遍历页面目录，跳过 .DS_Store、.mimosa 之类工具落下的隐藏物
+  fs.readdirSync(pageRoot, { withFileTypes: true })
+    .filter((item) => item.isDirectory() && !item.name.startsWith('.'))
+    .forEach((item) => {
+      const page = item.name;
+      const file = path.join(pageRoot, page, `${page}.wxml`);
     const source = fs.readFileSync(file, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
     const stack = [];
     for (const match of source.matchAll(/<\/?([a-z][a-z0-9-]*)(?:\s[^<>]*?)?\s*\/?>/gi)) {

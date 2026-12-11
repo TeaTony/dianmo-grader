@@ -10,7 +10,6 @@ const storeDir = path.join(os.tmpdir(), `dianmo-roster-test-${process.pid}`);
 process.env.DIANMO_STORE_DIR = storeDir;
 process.env.DIANMO_AI_MOCK = '1';
 process.env.DIANMO_TEST_MODE = '1';
-process.env.DIANMO_ALLOWED_OPENIDS = 'teacher-a,teacher-b';
 
 const { createServer } = require('../cloudrun/server');
 const { zipSync } = require('../cloudrun/src/docx');
@@ -402,8 +401,11 @@ test('名单在教师之间完全隔离', async () => {
   assert.deepEqual(roster.body.roster.classes, []);
   assert.deepEqual(roster.body.roster.students, []);
 
-  const forbidden = await request('POST', '/api/class/create', { name: '不该创建' }, 'teacher-c');
-  assert.equal(forbidden.status, 403);
+  // 不再设名单门槛，teacher-c 直接建班；但数据仍按 openid 各归各
+  const created = await request('POST', '/api/class/create', { name: '新教师班' }, 'teacher-c');
+  assert.equal(created.status, 200);
+  const after = await request('GET', '/api/roster', undefined, 'teacher-b');
+  assert.deepEqual(after.body.roster.classes, []);
 });
 
 test('批次改绑班级与未选班级时的提示', async () => {

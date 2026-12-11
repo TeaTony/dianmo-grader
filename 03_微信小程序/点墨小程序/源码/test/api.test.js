@@ -10,7 +10,6 @@ const storeDir = path.join(os.tmpdir(), `dianmo-cloudrun-test-${process.pid}`);
 process.env.DIANMO_STORE_DIR = storeDir;
 process.env.DIANMO_AI_MOCK = '1';
 process.env.DIANMO_TEST_MODE = '1';
-process.env.DIANMO_ALLOWED_OPENIDS = 'teacher-a,teacher-b';
 
 const { createServer } = require('../cloudrun/server');
 
@@ -48,19 +47,19 @@ async function request(method, route, body, openid = 'teacher-a') {
   };
 }
 
-test('未邀请教师只能看到自己的识别码', async () => {
+test('新 openid 无需开通直接可用，工作区初始为空', async () => {
   const response = await request('GET', '/api/state', undefined, 'teacher-c');
   assert.equal(response.status, 200);
   assert.equal(response.body.ok, true);
-  assert.equal(response.body.me.authorized, false);
+  assert.equal(response.body.me.authorized, true);
   assert.equal(response.body.me.openid, 'teacher-c');
   assert.deepEqual(response.body.batches, []);
 
-  const forbidden = await request('POST', '/api/batch/create', {
-    title: '不应创建',
+  const created = await request('POST', '/api/batch/create', {
+    title: '新教师第一批',
     points: ['测试']
   }, 'teacher-c');
-  assert.equal(forbidden.status, 403);
+  assert.equal(created.status, 200);
 });
 
 test('完整主流程：建批次、登记作文、异步批改、复核、导出', async () => {
@@ -468,7 +467,7 @@ test('编辑题目后重批：regrade 按新题目出分，旧的手工修订作
 
 test('批次短标题：显式传入优先，未传时自动生成', async () => {
   const named = await request('POST', '/api/batch/create', {
-    title: '你校将开设一个中国文化活动中心，假设你是李华',
+    title: '你校将开设一个中国文化活动中心，假设你是李小明',
     shortTitle: '文化活动中心',
     points: ['测试要点']
   }, 'teacher-b');
@@ -477,7 +476,7 @@ test('批次短标题：显式传入优先，未传时自动生成', async () =>
 
   // mock 模式走截断兜底，验证字段存在且长度受控
   const auto = await request('POST', '/api/batch/create', {
-    title: '你校将开设一个中国文化活动中心，假设你是李华',
+    title: '你校将开设一个中国文化活动中心，假设你是李小明',
     points: ['测试要点']
   }, 'teacher-b');
   assert.equal(auto.status, 200);

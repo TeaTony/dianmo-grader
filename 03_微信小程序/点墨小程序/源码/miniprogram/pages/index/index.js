@@ -8,20 +8,12 @@ Page({
     loading: true,
     error: '',
     configured: false,
-    authorized: false,
     batches: [],
     classes: [],
     deletingId: '',
     waitSeconds: 0,
     waitProgress: 0,
     waitHint: '正在连接云服务…',
-    joining: false,
-    joinName: '',
-    joinCode: '',
-    applying: false,
-    application: null,
-    isAdmin: false,
-    adminPendingCount: 0,
     stats: {
       batches: 0,
       essays: 0,
@@ -111,10 +103,6 @@ Page({
       app.globalData.me = me;
       this.setData({
         loading: false,
-        authorized: !!me.authorized,
-        isAdmin: !!me.isAdmin,
-        adminPendingCount: Number(me.adminPendingCount) || 0,
-        application: me.application || null,
         batches,
         stats: {
           batches: batches.length,
@@ -239,54 +227,6 @@ Page({
       api.toast(error.message || '删除失败');
     } finally {
       this.setData({ deletingId: '' });
-    }
-  },
-
-  onJoinName(event) {
-    this.setData({ joinName: event.detail.value });
-  },
-
-  onJoinCode(event) {
-    this.setData({ joinCode: event.detail.value });
-  },
-
-  /* 申请开通：复用首页名字输入框；无口令老师走这条路等管理员通过 */
-  async applyAccess() {
-    if (this.data.applying) return;
-    const name = String(this.data.joinName || '').trim();
-    if (!name) return api.toast('先在上面填好名字');
-    this.setData({ applying: true });
-    try {
-      const body = await api.call('/api/access/apply', { displayName: name });
-      this.setData({ application: body.application });
-      api.toast(body.already ? '已有申请在等开通' : '申请已提交', 'success');
-    } catch (error) {
-      api.toast(error.message || '申请失败');
-    } finally {
-      this.setData({ applying: false });
-    }
-  },
-
-  openAccessAdmin() {
-    if (!api.ensureLoaded()) return;
-    wx.navigateTo({ url: '/pages/access-admin/access-admin' });
-  },
-
-  async joinAccess() {
-    if (this.data.joining) return;
-    const name = String(this.data.joinName || '').trim();
-    const code = String(this.data.joinCode || '').trim();
-    if (!name) return api.toast('请填写名字');
-    if (!code) return api.toast('请输入口令');
-    this.setData({ joining: true });
-    try {
-      await api.call('/api/access/join', { code, displayName: name });
-      api.toast('已加入', 'success');
-      await this.load();
-    } catch (error) {
-      api.toast(error.message || '加入失败');
-    } finally {
-      this.setData({ joining: false });
     }
   },
 

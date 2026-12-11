@@ -2,15 +2,6 @@
 
 const { sha256 } = require('./util');
 
-function allowedOpenids() {
-  return new Set(
-    String(process.env.DIANMO_ALLOWED_OPENIDS || '')
-      .split(/[\s,，;；]+/)
-      .map((item) => item.trim())
-      .filter(Boolean)
-  );
-}
-
 function extractOpenid(req) {
   const header = req.headers['x-wx-openid'] ||
     req.headers['x-wx-from-openid'] ||
@@ -22,7 +13,9 @@ function extractOpenid(req) {
   return '';
 }
 
-async function authenticate(req, access) {
+/* 体验版阶段不做名单门槛：能打开体验版的人就是公众平台的体验成员，
+   云端只认微信注入的 openid，按 openid 隔离各人数据。 */
+async function authenticate(req) {
   const openid = extractOpenid(req);
   if (!openid) {
     return {
@@ -41,20 +34,14 @@ async function authenticate(req, access) {
       error: '请求不是由微信小程序发起'
     };
   }
-  const allowed = allowedOpenids();
-  const allowAll = process.env.DIANMO_ALLOW_ALL === '1';
-  const inAccessList = access ? await access.isAllowed(openid) : false;
-  const authorized = allowAll || allowed.has(openid) || inAccessList;
   return {
     ok: true,
-    authorized,
+    authorized: true,
     openid,
-    ownerKey: sha256(openid),
-    error: authorized ? '' : '当前微信尚未加入点墨，输入口令即可使用'
+    ownerKey: sha256(openid)
   };
 }
 
 module.exports = {
-  authenticate,
-  allowedOpenids
+  authenticate
 };

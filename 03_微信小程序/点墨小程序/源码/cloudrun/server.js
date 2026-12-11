@@ -2,14 +2,12 @@
 
 const http = require('http');
 const { createStore } = require('./src/store');
-const { createAccessStore } = require('./src/access');
 const { createHandler } = require('./src/app');
 const { importOnce } = require('./src/import-once');
 
 async function createServer() {
   const store = await createStore();
-  const access = await createAccessStore();
-  return http.createServer(createHandler(store, access));
+  return http.createServer(createHandler(store));
 }
 
 async function main() {

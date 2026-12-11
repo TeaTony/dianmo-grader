@@ -1,11 +1,10 @@
 'use strict';
 
 const { authenticate } = require('./auth');
-const { handleAccessJoin, handleAccessApply, isAdminOpenid, publicApplication } = require('./access');
 const { parseQuestion, editComment } = require('./ai');
 const { effectiveResult } = require('./result');
 const { importState } = require('./import-once');
-const { uid, sendJson, readJsonBody, cleanText, sha256 } = require('./util');
+const { uid, sendJson, readJsonBody, cleanText } = require('./util');
 const domain = require('./domain');
 const roster = require('./roster');
 const stats = require('./stats');
@@ -49,7 +48,7 @@ function imageUrlAllowed(value) {
   }
 }
 
-function createHandler(store, access) {
+function createHandler(store) {
   return async function handler(req, res) {
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -65,56 +64,12 @@ function createHandler(store, access) {
       });
     }
 
-    const auth = await authenticate(req, access);
+    const auth = await authenticate(req);
     if (!auth.ok) return sendJson(res, 401, { ok: false, error: auth.error });
 
-    /* 口令加入：未授权老师自助进入的通道，放在授权门槛之前 */
-    if (url.pathname === '/api/access/join' && req.method === 'POST') {
-      let joinBody;
-      try {
-        joinBody = await readJsonBody(req);
-      } catch (error) {
-        return sendJson(res, error.status || 400, errorPayload(error));
-      }
-      const result = await handleAccessJoin({ access, openid: auth.openid, body: joinBody });
-      return sendJson(res, result.status, result.payload);
-    }
-
-    /* 申请开通：无口令的老师提交申请，管理员在小程序「开通管理」里通过/拒绝 */
-    if (url.pathname === '/api/access/apply' && req.method === 'POST') {
-      let applyBody;
-      try {
-        applyBody = await readJsonBody(req);
-      } catch (error) {
-        return sendJson(res, error.status || 400, errorPayload(error));
-      }
-      const result = await handleAccessApply({ access, openid: auth.openid, body: applyBody });
-      return sendJson(res, result.status, result.payload);
-    }
-
-    if (url.pathname === '/api/access/apply/status' && req.method === 'GET') {
-      const application = publicApplication(await access.latestApplicationFor(auth.openid));
-      return sendJson(res, 200, { ok: true, application });
-    }
-
     if (url.pathname === '/api/state') {
-      if (!auth.authorized) {
-        const application = publicApplication(await access.latestApplicationFor(auth.openid));
-        return sendJson(res, 200, {
-          ok: true,
-          me: {
-            authorized: false,
-            openid: auth.openid,
-            message: auth.error,
-            application
-          },
-          batches: []
-        });
-      }
       try {
-        const isAdmin = isAdminOpenid(auth.openid);
-        const me = { authorized: true, openid: auth.openid, isAdmin, adminPendingCount: 0 };
-        if (isAdmin) me.adminPendingCount = await access.countPendingApplications();
+        const me = { authorized: true, openid: auth.openid };
         const workspace = await store.read(auth.ownerKey);
         return sendJson(res, 200, {
           ok: true,
@@ -124,52 +79,6 @@ function createHandler(store, access) {
       } catch (error) {
         return sendJson(res, 500, errorPayload(error));
       }
-    }
-
-    /* 开通管理：仅管理员，pending 在前 */
-    if (url.pathname === '/api/access/applications' && req.method === 'GET') {
-      if (!isAdminOpenid(auth.openid)) {
-        return sendJson(res, 403, { ok: false, error: '需要开通管理员权限' });
-      }
-      const applications = (await access.listApplications(url.searchParams.get('limit')))
-        .map(publicApplication);
-      return sendJson(res, 200, { ok: true, applications });
-    }
-
-    if (url.pathname === '/api/access/applications/decide' && req.method === 'POST') {
-      if (!isAdminOpenid(auth.openid)) {
-        return sendJson(res, 403, { ok: false, error: '需要开通管理员权限' });
-      }
-      let decideBody;
-      try {
-        decideBody = await readJsonBody(req);
-      } catch (error) {
-        return sendJson(res, error.status || 400, errorPayload(error));
-      }
-      const id = cleanText(decideBody.id, 40);
-      if (!id) return sendJson(res, 400, { ok: false, error: '缺少申请 ID' });
-      if (decideBody.action === 'approve') {
-        // 先原子地 pending→approved，再写名单；写名单失败则申请仍回不到已通过态，可重试
-        const item = await access.decideApplication(id, 'approved');
-        if (!item) return sendJson(res, 400, { ok: false, error: '申请不存在或已处理' });
-        await access.join({
-          openid: item.openid,
-          ownerKey: sha256(item.openid),
-          displayName: item.displayName,
-          codeHash: ''
-        });
-        return sendJson(res, 200, { ok: true, application: publicApplication(item) });
-      }
-      if (decideBody.action === 'reject') {
-        const item = await access.decideApplication(id, 'rejected');
-        if (!item) return sendJson(res, 400, { ok: false, error: '申请不存在或已处理' });
-        return sendJson(res, 200, { ok: true, application: publicApplication(item) });
-      }
-      return sendJson(res, 400, { ok: false, error: 'action 需为 approve 或 reject' });
-    }
-
-    if (!auth.authorized) {
-      return sendJson(res, 403, { ok: false, error: auth.error, code: 'NOT_INVITED' });
     }
 
     let body = {};
