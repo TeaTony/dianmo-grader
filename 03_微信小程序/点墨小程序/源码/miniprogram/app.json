@@ -6,7 +6,8 @@
     "pages/essay-detail/essay-detail",
     "pages/classes/classes",
     "pages/class-detail/class-detail",
-    "pages/student-profile/student-profile"
+    "pages/student-profile/student-profile",
+    "pages/access-admin/access-admin"
   ],
   "window": {
     "navigationBarTitleText": "点墨",

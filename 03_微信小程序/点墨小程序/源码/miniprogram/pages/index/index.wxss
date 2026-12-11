@@ -130,6 +130,23 @@
   font-size: 28rpx;
 }
 
+.apply-divider {
+  margin: 26rpx 0 20rpx;
+  height: 1rpx;
+  background: var(--line, #e5e7eb);
+}
+
+.apply-state {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.apply-state-text {
+  color: var(--ink-2, #475569);
+  font-size: 26rpx;
+}
+
 .openid-box {
   margin: 24rpx 0 18rpx;
   padding: 22rpx;

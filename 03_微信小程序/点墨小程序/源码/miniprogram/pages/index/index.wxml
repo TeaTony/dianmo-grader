@@ -49,12 +49,25 @@
   <view wx:elif="{{!authorized}}" class="card invite-card">
     <view class="section-title">凭口令加入</view>
     <view class="join-form">
-      <input class="join-input" placeholder="你的名字" value="{{joinName}}" bindinput="onJoinName" />
+      <input class="join-input" type="nickname" placeholder="你的名字" value="{{joinName}}" bindinput="onJoinName" />
       <input class="join-input" placeholder="口令" value="{{joinCode}}" bindinput="onJoinCode" />
       <button class="btn-primary" loading="{{joining}}" bindtap="joinAccess">加入</button>
     </view>
-    <view class="openid-box">{{openid || '暂未获取到识别码'}}</view>
-    <button class="btn-ghost retry-btn" bindtap="copyOpenid">复制识别码发给管理员</button>
+
+    <view class="apply-divider"></view>
+
+    <block wx:if="{{!application || application.status === 'rejected'}}">
+      <button class="btn-ghost" loading="{{applying}}" bindtap="applyAccess">没有口令？申请开通</button>
+    </block>
+    <view wx:elif="{{application.status === 'pending'}}" class="apply-state">
+      <text class="pill">待开通</text>
+      <text class="apply-state-text">{{application.displayName}} 的申请已提交，等管理员通过</text>
+    </view>
+    <view wx:elif="{{application.status === 'approved'}}" class="apply-state">
+      <text class="pill ok">已通过</text>
+      <text class="apply-state-text">已开通，刷新即可进入</text>
+    </view>
+
     <button class="btn-ghost retry-btn" bindtap="retry">我已被开通，刷新</button>
   </view>
 
@@ -63,6 +76,14 @@
       <view class="grow">
         <view class="roster-title">班级与学生</view>
       </view>
+      <view class="chevron">›</view>
+    </view>
+
+    <view wx:if="{{isAdmin}}" class="card roster-entry" bindtap="openAccessAdmin">
+      <view class="grow">
+        <view class="roster-title">开通管理</view>
+      </view>
+      <text wx:if="{{adminPendingCount}}" class="pill orange">{{adminPendingCount}} 待审</text>
       <view class="chevron">›</view>
     </view>
 

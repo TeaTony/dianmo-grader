@@ -9,7 +9,6 @@ Page({
     error: '',
     configured: false,
     authorized: false,
-    openid: '',
     batches: [],
     classes: [],
     deletingId: '',
@@ -19,6 +18,10 @@ Page({
     joining: false,
     joinName: '',
     joinCode: '',
+    applying: false,
+    application: null,
+    isAdmin: false,
+    adminPendingCount: 0,
     stats: {
       batches: 0,
       essays: 0,
@@ -109,7 +112,9 @@ Page({
       this.setData({
         loading: false,
         authorized: !!me.authorized,
-        openid: me.openid || '',
+        isAdmin: !!me.isAdmin,
+        adminPendingCount: Number(me.adminPendingCount) || 0,
+        application: me.application || null,
         batches,
         stats: {
           batches: batches.length,
@@ -237,20 +242,34 @@ Page({
     }
   },
 
-  copyOpenid() {
-    if (!this.data.openid) return;
-    wx.setClipboardData({
-      data: this.data.openid,
-      success: () => api.toast('已复制，请发给管理员加入名单', 'success')
-    });
-  },
-
   onJoinName(event) {
     this.setData({ joinName: event.detail.value });
   },
 
   onJoinCode(event) {
     this.setData({ joinCode: event.detail.value });
+  },
+
+  /* 申请开通：复用首页名字输入框；无口令老师走这条路等管理员通过 */
+  async applyAccess() {
+    if (this.data.applying) return;
+    const name = String(this.data.joinName || '').trim();
+    if (!name) return api.toast('先在上面填好名字');
+    this.setData({ applying: true });
+    try {
+      const body = await api.call('/api/access/apply', { displayName: name });
+      this.setData({ application: body.application });
+      api.toast(body.already ? '已有申请在等开通' : '申请已提交', 'success');
+    } catch (error) {
+      api.toast(error.message || '申请失败');
+    } finally {
+      this.setData({ applying: false });
+    }
+  },
+
+  openAccessAdmin() {
+    if (!api.ensureLoaded()) return;
+    wx.navigateTo({ url: '/pages/access-admin/access-admin' });
   },
 
   async joinAccess() {

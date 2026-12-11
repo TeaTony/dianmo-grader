@@ -46,7 +46,8 @@ test('小程序脚本可以加载并注册七个页面', () => {
   require('../miniprogram/pages/classes/classes');
   require('../miniprogram/pages/class-detail/class-detail');
   require('../miniprogram/pages/student-profile/student-profile');
-  assert.equal(pages.length, 7);
+  require('../miniprogram/pages/access-admin/access-admin');
+  assert.equal(pages.length, 8);
   assert.ok(essayDetailPage);
   assert.ok(pages[4].load, '班级页应可加载');
   assert.ok(pages[5].load, '班级名单页应可加载');

@@ -171,32 +171,27 @@ wxcloud run:deploy "<本项目>/cloudrun" \
 
 ### 6. 加入教师
 
-默认走口令：管理员把口令发给老师，老师在小程序首页输口令＋名字即自动加入，无需改后台。
+新老师两条路：输口令直接进，或发起申请等管理员通过，日常都不需要改后台。名字输入框支持微信昵称一键填（键盘上方点「使用微信昵称」），微信不允许小程序静默读昵称，这是官方给的替代。
 
-口令配置（云托管环境变量，多个用英文逗号分隔）：
+**口令路径**
 
-- `DIANMO_ACCESS_CODES`：当前有效的口令，例 `CLASS2026,ENGTEAM26`。换口令改这里即可，老老师不受影响。
-- `DIANMO_ALLOWED_OPENIDS`：OpenID 白名单，保留作为管理员通道（老师没有口令时仍可复制识别码走人工开通）。
+1. 管理员把口令发给老师，老师首页输口令＋名字自动加入。
+2. 口令配置（云托管环境变量，多个用英文逗号分隔）：`DIANMO_ACCESS_CODES`，例 `CLASS2026,ENGTEAM26`。换口令改这里，老老师不受影响。
+3. 名单存 MySQL 表 `dianmo_access`（openid、名字、口令哈希、加入时间）。移除某位老师：`DELETE FROM dianmo_access WHERE openid = '<识别码>';`；查询名单：`SELECT display_name, openid, joined_at FROM dianmo_access ORDER BY joined_at;`（本地文件模式存 `DIANMO_STORE_DIR/access.json`）。
+4. 错 8 次口令限流 15 分钟。
 
-加入名单存在 MySQL 表 `dianmo_access`（openid、名字、口令哈希、加入时间）。移除某位老师：
+**申请路径**
 
-```sql
-DELETE FROM dianmo_access WHERE openid = '<识别码>';
-```
+1. 老师没有口令时在首页点「申请开通」（同一张申请单 15 分钟内最多提交 5 次）。
+2. 管理员打开小程序首页「开通管理」（有申请时显示待审数），点「通过」即开通——对方微信直接写进名单，刷新首页即可使用；「拒绝」后对方可再次申请。
+3. 管理员圈定：云托管环境变量 `DIANMO_ADMIN_OPENIDS`，多个逗号分隔；自己的 openid 可从 `DIANMO_ALLOWED_OPENIDS` 名单里复制。
+4. 申请单存 MySQL 表 `dianmo_access_applications`（名字、状态、提交/处理时间）。
 
-查询名单：`SELECT display_name, openid, joined_at FROM dianmo_access ORDER BY joined_at;`（本地文件模式存 `DIANMO_STORE_DIR/access.json`）。
+**环境变量白名单**
 
-错 8 次口令会限流 15 分钟；加错的名字重新输口令提交即可覆盖。
+`DIANMO_ALLOWED_OPENIDS`（openid 逗号分隔）保留为管理员与紧急通道：名单里的 openid 永远可直接用，并叠加在口令/申请名单之上。识别码人工开通流程已下线（申请流程自带 openid，无需再复制识别码）。
 
-兜底（无口令时的人工流程）：
-
-1. 教师复制识别码发给管理员。
-2. 管理员加入 `DIANMO_ALLOWED_OPENIDS`，多个值用英文逗号分隔。
-3. 同一份名单追加登记到本地 `cloudrun/.env`（已加 .gitignore 不入库；环境变量被误清时照此贴回控制台）。
-4. 重新发布或更新云托管环境变量。
-5. 教师重新进入小程序。
-
-正常发布不会动环境变量：`wxcloud run:deploy` 不带 `--envParams` 就不改线上值，只有控制台删服务重建或带旧值 `--envParams` 发布才会丢名单。首次配置口令需要带 `--envParams` 或在控制台设置一次 `DIANMO_ACCESS_CODES`。
+正常发布不会动环境变量：`wxcloud run:deploy` 不带 `--envParams` 就不改线上值，只有控制台删服务重建或带旧值 `--envParams` 发布才会丢名单。首次配置口令/管理员需要带 `--envParams` 或在控制台设置一次。
 
 ### 7. 上传与发布体验版
 

@@ -1,0 +1,31 @@
+<view class="page admin-page">
+  <view wx:if="{{loading}}" class="card loading-card">
+    <view class="muted">读取中…</view>
+  </view>
+
+  <view wx:elif="{{error}}" class="card">
+    <view class="section-title">读取失败</view>
+    <view class="muted error-copy">{{error}}</view>
+  </view>
+
+  <block wx:else>
+    <view wx:if="{{!applications.length}}" class="card empty-card">
+      <view class="section-title">还没有申请</view>
+      <view class="muted">老师在小程序首页点「申请开通」后，这里会出现申请。</view>
+    </view>
+
+    <block wx:for="{{applications}}" wx:key="id">
+      <view class="card app-card">
+        <view class="row-between">
+          <view class="app-name">{{item.displayName}}</view>
+          <text class="pill {{item.status === 'pending' ? '' : (item.status === 'approved' ? 'ok' : 'plain')}}">{{item.status === 'pending' ? '待审' : (item.status === 'approved' ? '已通过' : '已拒绝')}}</text>
+        </view>
+        <view class="app-time">{{item.createdAtText || item.createdAt}}</view>
+        <view wx:if="{{item.status === 'pending'}}" class="app-actions">
+          <button class="btn-primary app-btn" data-id="{{item.id}}" data-action="approve" catchtap="decide">通过</button>
+          <button class="btn-ghost app-btn" data-id="{{item.id}}" data-action="reject" catchtap="decide">拒绝</button>
+        </view>
+      </view>
+    </block>
+  </block>
+</view>
