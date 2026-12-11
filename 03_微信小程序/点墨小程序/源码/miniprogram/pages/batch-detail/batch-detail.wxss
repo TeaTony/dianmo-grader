@@ -216,6 +216,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 16rpx;
   margin: 40rpx 4rpx 18rpx;
 }
 
@@ -225,6 +226,9 @@
   color: var(--blue);
   font-size: 24rpx;
   line-height: 1.5;
+  width: auto !important;
+  min-width: 0 !important;
+  flex: none;
 }
 
 .essay-card {
