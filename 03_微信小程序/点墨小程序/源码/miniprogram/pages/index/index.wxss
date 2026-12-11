@@ -122,7 +122,9 @@
 }
 
 .join-input {
-  padding: 18rpx 22rpx;
+  height: 84rpx;
+  box-sizing: border-box;
+  padding: 0 22rpx;
   border-radius: 14rpx;
   background: #f8fafd;
   font-size: 28rpx;
