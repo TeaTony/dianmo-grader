@@ -10,18 +10,30 @@ const DIMENSIONS = [
   { key: 'handwriting', label: '书写', max: 2 }
 ];
 const DIMENSION_KEYS = DIMENSIONS.map((item) => item.key);
-// 批次满分：留空按 25；四维上限按比例折算，只影响展示与录入
+// 批次满分：留空按 25；四维上限按比例折算为整数（20 分制 8 / 8 / 2 / 2），只影响展示与录入
 function batchMaxOf(batch) {
   const value = Number(batch && batch.maxScore);
   return Number.isFinite(value) && value >= 5 && value <= 100 ? Math.round(value) : 25;
 }
+function dimMaxOf(maxScore) {
+  const raw = DIMENSIONS.map((item) => item.max * (maxScore / 25));
+  const caps = raw.map((value) => Math.floor(value));
+  let rest = maxScore - caps.reduce((sum, value) => sum + value, 0);
+  const order = raw
+    .map((value, index) => ({ index, frac: value - Math.floor(value) }))
+    .sort((a, b) => b.frac - a.frac || a.index - b.index);
+  for (let i = 0; rest > 0 && i < order.length; i += 1) {
+    caps[order[i].index] += 1;
+    rest -= 1;
+  }
+  const out = {};
+  DIMENSIONS.forEach((item, index) => { out[item.key] = caps[index]; });
+  return out;
+}
 function dimMaxTextOf(maxScore) {
-  const factor = maxScore / 25;
+  const caps = dimMaxOf(maxScore);
   const texts = {};
-  DIMENSIONS.forEach((item) => {
-    const max = Math.round(item.max * factor * 10) / 10;
-    texts[item.key] = Number.isInteger(max) ? String(max) : max.toFixed(1);
-  });
+  DIMENSIONS.forEach((item) => { texts[item.key] = String(caps[item.key]); });
   return texts;
 }
 // 红框的可触摸下限（px）：AI 返回的框太小时放大到这个尺寸，否则拖不到

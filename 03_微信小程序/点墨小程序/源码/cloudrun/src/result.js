@@ -189,13 +189,23 @@ function batchMaxScore(batch) {
     : RAW_MAX;
 }
 
-/* 折算后各维上限：保留一位小数（如 20 分制下结构 2.4、书写 1.6） */
+/* 折算后各维上限：整数，且合计等于满分（如 20 分制：8 / 8 / 2 / 2）。
+   按比例算出后取整，余数按小数部分从大到小补，保证四维上限之和恰好等于满分。 */
 function dimensionMaxes(maxScore) {
-  const factor = normalizeMaxScore(maxScore) / RAW_MAX;
+  const max = normalizeMaxScore(maxScore);
+  const factor = max / RAW_MAX;
+  const raw = DIM_KEYS.map((key) => RAW_DIM_MAX[key] * factor);
+  const caps = raw.map((value) => Math.floor(value));
+  let rest = max - caps.reduce((sum, value) => sum + value, 0);
+  const order = raw
+    .map((value, index) => ({ index, frac: value - Math.floor(value) }))
+    .sort((a, b) => b.frac - a.frac || a.index - b.index);
+  for (let i = 0; rest > 0 && i < order.length; i += 1) {
+    caps[order[i].index] += 1;
+    rest -= 1;
+  }
   const maxes = {};
-  DIM_KEYS.forEach((key) => {
-    maxes[key] = Math.round(RAW_DIM_MAX[key] * factor * 10) / 10;
-  });
+  DIM_KEYS.forEach((key, index) => { maxes[key] = caps[index]; });
   return maxes;
 }
 
@@ -208,6 +218,8 @@ function dimensionMaxText(value) {
 
 function scaleDimensions(dimensions, total, maxScore) {
   const factor = normalizeMaxScore(maxScore) / RAW_MAX;
+  const capsObj = dimensionMaxes(maxScore);
+  const caps = DIM_KEYS.map((key) => capsObj[key]);
   const ideals = DIM_KEYS.map((key) => (Number(dimensions[key]) || 0) * factor);
   const scaled = ideals.map((ideal) => Math.floor(ideal));
   let deficit = total - scaled.reduce((sum, value) => sum + value, 0);
@@ -217,20 +229,18 @@ function scaleDimensions(dimensions, total, maxScore) {
     scaled[biggest] -= 1;
     deficit += 1;
   }
-  // 先按小数部分从大到小补，上限取比例上限四舍五入；补不动再放宽到向上取整
-  [Math.round, Math.ceil].forEach((capMode) => {
-    const order = ideals
-      .map((ideal, index) => ({ index, frac: ideal - Math.floor(ideal) }))
-      .sort((a, b) => b.frac - a.frac || a.index - b.index);
+  // 按小数部分从大到小补，每维不超过整数上限
+  const order = ideals
+    .map((ideal, index) => ({ index, frac: ideal - Math.floor(ideal) }))
+    .sort((a, b) => b.frac - a.frac || a.index - b.index);
+  for (let round = 0; deficit > 0 && round < 8; round += 1) {
     order.forEach(({ index }) => {
-      const cap = Math.max(0, Math.round(RAW_DIM_MAX[DIM_KEYS[index]] * factor * 10) / 10);
-      const limit = capMode === Math.round ? Math.round(cap) : Math.ceil(cap - 0.001);
-      if (deficit > 0 && scaled[index] < limit) {
+      if (deficit > 0 && scaled[index] < caps[index]) {
         scaled[index] += 1;
         deficit -= 1;
       }
     });
-  });
+  }
   return scaled;
 }
 

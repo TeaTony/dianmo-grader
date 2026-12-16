@@ -68,13 +68,18 @@ test('满分参数归一：非法值回落 25，范围 5—100', () => {
   assert.equal(batchMaxScore({ maxScore: 20 }), 20);
 });
 
-test('四维上限按满分折算，展示文案整数不带小数点', () => {
+test('四维上限按满分折算为整数，且上限之和等于满分', () => {
   assert.deepEqual(dimensionMaxes(25), { content: 10, language: 10, structure: 3, handwriting: 2 });
-  assert.deepEqual(dimensionMaxes(20), { content: 8, language: 8, structure: 2.4, handwriting: 1.6 });
-  assert.deepEqual(dimensionMaxes(15), { content: 6, language: 6, structure: 1.8, handwriting: 1.2 });
+  assert.deepEqual(dimensionMaxes(20), { content: 8, language: 8, structure: 2, handwriting: 2 });
+  assert.deepEqual(dimensionMaxes(15), { content: 6, language: 6, structure: 2, handwriting: 1 });
   assert.equal(dimensionMaxText(8), '8');
-  assert.equal(dimensionMaxText(2.4), '2.4');
-  assert.equal(dimensionMaxText(1.6), '1.6');
+  // 5—100 每个整数满分都满足：四维上限都是整数且合计等于满分
+  for (let max = 5; max <= 100; max += 1) {
+    const caps = dimensionMaxes(max);
+    const values = Object.values(caps);
+    assert.ok(values.every((v) => Number.isInteger(v)), `满分 ${max} 出现非整数上限`);
+    assert.equal(values.reduce((a, b) => a + b, 0), max, `满分 ${max} 上限合计不等于满分`);
+  }
 });
 
 test('折算保总量：四维合计恒等于折算总分，且不超比例上限太多', () => {
@@ -156,7 +161,7 @@ test('满分批次全流程：建批次带满分、批改折算、复核按折�
   assert.deepEqual(ai.dimensions, { content: 6, language: 5, structure: 2, handwriting: 1 });
   assert.equal(ai.tier, '二档（良好）');
 
-  // 复核：按 20 分制上限校验，结构超过 2.4 应拒绝
+  // 复核：按 20 分制上限校验，结构超过 2 应拒绝
   const rejected = await request('POST', '/api/review', {
     batchId,
     essayId: batch.essays[0].id,

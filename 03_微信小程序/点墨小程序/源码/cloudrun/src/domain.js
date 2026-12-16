@@ -548,7 +548,7 @@ async function saveReview(store, ownerKey, body) {
     if (!essay) throw Object.assign(new Error('作文记录不存在'), { status: 404 });
     const review = body.review && typeof body.review === 'object' ? body.review : {};
     const dimensionsInput = review.dimensions || {};
-    // 四维上限跟随批次满分折算（如 20 分制：内容 0—8、结构 0—2.4）
+    // 四维上限跟随批次满分折算为整数（如 20 分制：内容 0—8、结构 0—2）
     const dimensionLimits = dimensionMaxes(batchMaxScore(batch));
     const dimensionNames = { content: '内容', language: '语言', structure: '结构', handwriting: '书写' };
     const dimensions = {};
