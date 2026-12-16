@@ -35,6 +35,28 @@ function headers(openid = 'teacher-a') {
   };
 }
 
+/* docx 是 deflateRaw 的 zip：解开 document.xml 才能对报告正文做断言 */
+function docxDocumentXml(base64) {
+  const zlib = require('node:zlib');
+  const buf = Buffer.from(base64, 'base64');
+  let offset = 0;
+  while (offset + 30 <= buf.length) {
+    if (buf.readUInt32LE(offset) !== 0x04034b50) break;
+    const method = buf.readUInt16LE(offset + 8);
+    const size = buf.readUInt32LE(offset + 18);
+    const nameLen = buf.readUInt16LE(offset + 26);
+    const extraLen = buf.readUInt16LE(offset + 28);
+    const name = buf.slice(offset + 30, offset + 30 + nameLen).toString('utf8');
+    const dataStart = offset + 30 + nameLen + extraLen;
+    if (name === 'word/document.xml') {
+      const raw = buf.slice(dataStart, dataStart + size);
+      return method === 8 ? zlib.inflateRawSync(raw).toString('utf8') : raw.toString('utf8');
+    }
+    offset = dataStart + size;
+  }
+  return '';
+}
+
 async function request(method, route, body, openid = 'teacher-a') {
   const response = await fetch(base + route, {
     method,
@@ -486,4 +508,160 @@ test('批次短标题：显式传入优先，未传时自动生成', async () =>
   const state = await request('GET', '/api/state', undefined, 'teacher-b');
   const summary = state.body.batches.find((item) => item.id === auto.body.batch.id);
   assert.equal(summary.shortTitle, shortTitle);
+});
+
+test('范文生成：批改后生成、复核改过的不被覆盖、报告带上范文段', async () => {
+  const created = await request('POST', '/api/batch/create', {
+    title: 'Give new life to old things',
+    points: ['旧物的名称与来历', '焕新的原因与方式', '你的感受或收获']
+  }, 'teacher-model');
+  assert.equal(created.status, 200);
+  const batchId = created.body.batch.id;
+
+  const ticket = await request('POST', '/api/upload/ticket', { kind: 'essay', batchId, ext: 'jpg' }, 'teacher-model');
+  const fileId = `cloud://test-env.bucket/${ticket.body.path}`;
+  await request('POST', '/api/essay/register', {
+    batchId,
+    fileId,
+    imageUrl: 'http://127.0.0.1:9999/model.jpg',
+    fileName: '01_model.jpg'
+  }, 'teacher-model');
+  const started = await request('POST', '/api/grade/start', {
+    batchId,
+    imageUrls: { [fileId]: 'http://127.0.0.1:9999/model.jpg' }
+  }, 'teacher-model');
+  assert.equal(started.status, 200);
+  let batch = null;
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const status = await request('GET', `/api/grade/status?batchId=${encodeURIComponent(batchId)}`, undefined, 'teacher-model');
+    batch = status.body.batch;
+    if (batch.gradeJob.state === 'done') break;
+  }
+  assert.equal(batch.gradeJob.state, 'done');
+  const essayId = batch.essays[0].id;
+
+  // 没批改的批次不能生成（用空批次验证拦截）
+  const emptyCreated = await request('POST', '/api/batch/create', {
+    title: '空批次', points: ['测试']
+  }, 'teacher-model');
+  const emptyBlocked = await request('POST', '/api/essay/model', {
+    batchId: emptyCreated.body.batch.id, essayId: 'nope'
+  }, 'teacher-model');
+  assert.equal(emptyBlocked.status, 404);
+
+  const made = await request('POST', '/api/essay/model', { batchId, essayId }, 'teacher-model');
+  assert.equal(made.status, 200);
+  assert.ok(made.body.essay.modelEssayRes.text.length > 20);
+  assert.ok(Array.isArray(made.body.essay.modelEssayRes.notes));
+  assert.ok(Array.isArray(made.body.essay.modelEssayRes.keyPhrases));
+
+  // 教师在复核里改了范文 → effectiveModelEssay 以老师改的为准，再生成不覆盖
+  const reviewed = await request('POST', '/api/review', {
+    batchId,
+    essayId,
+    review: Object.assign({}, made.body.essay.ai, {
+      confirmed: true,
+      modelEssay: 'Teacher wrote this essay version.'
+    })
+  }, 'teacher-model');
+  assert.equal(reviewed.status, 200);
+  const again = await request('POST', '/api/essay/model', { batchId, essayId }, 'teacher-model');
+  assert.equal(again.status, 200);
+  assert.equal(again.body.essay.modelEssayRes.text, made.body.essay.modelEssayRes.text, '复核过的范文不被再生成覆盖');
+
+  // 报告 DOCX 里带上「为你改写的范文」段（老师改的版本）
+  const docx = await request('POST', '/api/export.docx', { id: batchId }, 'teacher-model');
+  assert.equal(docx.status, 200);
+  const xml = docxDocumentXml(docx.body.base64);
+  assert.ok(xml.includes('为你改写的范文'), '报告应包含范文段');
+  assert.ok(xml.includes('Teacher wrote this essay version.'), '报告范文应为教师修订版');
+});
+
+test('AI 班级共性分析：生成后挂在批次上，batch/get 能取回', async () => {
+  const created = await request('POST', '/api/batch/create', {
+    title: 'Give new life to old things',
+    points: ['旧物的名称与来历']
+  }, 'teacher-analysis');
+  const batchId = created.body.batch.id;
+  const before = await request('POST', '/api/batch/analysis', { batchId }, 'teacher-analysis');
+  assert.equal(before.status, 400, '没有批改结果时应拒绝生成');
+
+  const ticket = await request('POST', '/api/upload/ticket', { kind: 'essay', batchId, ext: 'jpg' }, 'teacher-analysis');
+  const fileId = `cloud://test-env.bucket/${ticket.body.path}`;
+  await request('POST', '/api/essay/register', {
+    batchId, fileId, imageUrl: 'http://127.0.0.1:9999/analysis.jpg', fileName: '01_a.jpg'
+  }, 'teacher-analysis');
+  await request('POST', '/api/grade/start', {
+    batchId, imageUrls: { [fileId]: 'http://127.0.0.1:9999/analysis.jpg' }
+  }, 'teacher-analysis');
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const status = await request('GET', `/api/grade/status?batchId=${encodeURIComponent(batchId)}`, undefined, 'teacher-analysis');
+    if (status.body.batch.gradeJob.state === 'done') break;
+  }
+
+  const made = await request('POST', '/api/batch/analysis', { batchId }, 'teacher-analysis');
+  assert.equal(made.status, 200);
+  assert.ok(made.body.analysis.commonProblems.length >= 1);
+  assert.ok(made.body.analysis.guidance.length >= 1);
+
+  const got = await request('GET', `/api/batch/get?id=${encodeURIComponent(batchId)}`, undefined, 'teacher-analysis');
+  assert.equal(got.status, 200);
+  assert.ok(got.body.batch.classAnalysis);
+  assert.ok(got.body.batch.classAnalysis.guidance.length >= 1);
+});
+
+test('成绩归档表：一个班的学生 × 各次作文矩阵，按学号排序', async () => {
+  const openid = 'teacher-archive';
+  const cls = await request('POST', '/api/class/create', { name: '九八班' }, openid);
+  assert.equal(cls.status, 200);
+  const classId = cls.body.class.id;
+  const imported = await request('POST', '/api/student/import', {
+    classId,
+    text: '1 李小明\n2 王小华',
+    filename: 'roster.txt'
+  }, openid);
+  assert.equal(imported.status, 200);
+
+  // 两次作文：第一名学生两次都出分，第二名学生只有第一次出分
+  const batchIds = [];
+  for (let n = 0; n < 2; n += 1) {
+    const created = await request('POST', '/api/batch/create', {
+      title: `归档表测试第 ${n + 1} 次`, classId, points: ['测试要点']
+    }, openid);
+    const batchId = created.body.batch.id;
+    batchIds.push(batchId);
+    const roster = await request('GET', '/api/roster', undefined, openid);
+    const students = roster.body.roster.students.filter((s) => s.classId === classId);
+    const list = students.map((s) => s.id);
+    for (const studentId of list) {
+      const ticket = await request('POST', '/api/upload/ticket', { kind: 'essay', batchId, ext: 'jpg' }, openid);
+      const fileId = `cloud://test-env.bucket/${ticket.body.path}`;
+      const registered = await request('POST', '/api/essay/register', {
+        batchId, fileId, imageUrl: 'http://127.0.0.1:9999/a.jpg', fileName: `${studentId}.jpg`
+      }, openid);
+      await request('POST', '/api/essay/bind', { batchId, essayId: registered.body.essay.id, studentId }, openid);
+    }
+    const got = await request('GET', `/api/batch/get?id=${encodeURIComponent(batchId)}`, undefined, openid);
+    const imageUrls = {};
+    (got.body.batch.essays || []).forEach((essay) => { imageUrls[essay.id] = 'http://127.0.0.1:9999/a.jpg'; });
+    await request('POST', '/api/grade/start', { batchId, imageUrls }, openid);
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const status = await request('GET', `/api/grade/status?batchId=${encodeURIComponent(batchId)}`, undefined, openid);
+      if (status.body.batch.gradeJob.state === 'done') break;
+    }
+  }
+
+  const csv = await request('POST', '/api/archive.csv', { classId }, openid);
+  assert.equal(csv.status, 200);
+  assert.match(csv.body.filename, /九八班_成绩归档表\.csv/);
+  const lines = csv.body.csv.split('\r\n').filter(Boolean);
+  assert.ok(lines[0].includes('姓名') && lines[0].includes('学号'), '表头应有姓名与学号列');
+  assert.equal(lines.length, 3, '表头 + 两名学生');
+  assert.ok(lines[1].includes('李小明'));
+  assert.ok(lines[2].includes('王小华'));
+  const badClass = await request('POST', '/api/archive.csv', { classId: 'nope' }, openid);
+  assert.equal(badClass.status, 404);
 });

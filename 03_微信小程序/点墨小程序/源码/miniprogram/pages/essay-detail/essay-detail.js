@@ -21,6 +21,11 @@ Page({
     loading: true,
     error: '',
     activeTab: 'overview',
+    lectureSeg: 'topic',
+    modelNotes: [],
+    modelKeyPhrases: [],
+    modelResAt: '',
+    modelGenerating: false,
     coveredCount: 0,
     batch: null,
     essay: null,
@@ -65,6 +70,7 @@ Page({
       deductions: '',
       teacherNote: '',
       transcription: '',
+      modelEssay: '',
       pointsDetail: [],
       errors: []
     }
@@ -128,6 +134,12 @@ Page({
         annotatedHtml: buildAnnotatedEssayHtml(transcription, errors),
         reviewed,
         tierIndex,
+        modelNotes: (essay.modelEssayRes && essay.modelEssayRes.notes) || [],
+        modelKeyPhrases: (essay.modelEssayRes && essay.modelEssayRes.keyPhrases) || [],
+        modelResAt: (essay.modelEssayRes && essay.modelEssayRes.at) || '',
+        lectureSeg: 'topic',
+        lectureProblems: (result && result.problems) || [],
+        lectureSuggestions: (result && result.suggestions) || [],
         coveredCount: pointsDetail.filter((point) => point.covered).length,
         imgReady: false,
         imageUrl: '',
@@ -153,6 +165,7 @@ Page({
           deductions: result && result.deductions ? result.deductions.join('\n') : '',
           teacherNote: (result && result.teacherNote) || '',
           transcription,
+          modelEssay: modelEssayTextOf(essay),
           pointsDetail,
           errors
         }
@@ -605,6 +618,42 @@ Page({
     }
   },
 
+  /* ---------- 讲评模式 ---------- */
+
+  setLectureSeg(event) {
+    const seg = event.currentTarget.dataset.seg;
+    if (seg && seg !== this.data.lectureSeg) this.setData({ lectureSeg: seg });
+  },
+
+  /* ---------- 适配水平优化范文 ---------- */
+
+  async generateModel() {
+    if (this.data.modelGenerating) return;
+    if (!this.data.result) {
+      api.toast('先完成批改再生成范文');
+      return;
+    }
+    this.setData({ modelGenerating: true });
+    try {
+      const body = await api.call('/api/essay/model', {
+        batchId: this.data.batchId,
+        essayId: this.data.essayId
+      }, 'POST', { timeout: 120000 });
+      const res = body.modelEssay || {};
+      this.setData({
+        'form.modelEssay': res.text || '',
+        modelNotes: res.notes || [],
+        modelKeyPhrases: res.keyPhrases || [],
+        modelResAt: (body.essay && body.essay.modelEssayRes && body.essay.modelEssayRes.at) || ''
+      });
+      api.toast('范文已生成，可继续修改后保存', 'success');
+    } catch (error) {
+      api.toast(error.message || '范文生成失败');
+    } finally {
+      this.setData({ modelGenerating: false });
+    }
+  },
+
   async saveReview() {
     if (this.data.saving) return;
     const form = this.data.form;
@@ -636,6 +685,7 @@ Page({
         deductions: lines(form.deductions),
         teacherNote: String(form.teacherNote || '').trim(),
         transcription: String(form.transcription || '').trim(),
+        modelEssay: String(form.modelEssay || '').trim(),
         pointsDetail: (form.pointsDetail || []).map((point) => ({
           point: String(point.point || '').trim(),
           covered: !!point.covered,
@@ -676,6 +726,18 @@ function lines(value) {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
+}
+
+/* 范文口径：教师复核里改过的优先，其次单独生成的 modelEssayRes */
+function modelEssayTextOf(essay) {
+  const result = essay && (essay.review && essay.review.confirmed ? essay.review : essay.ai);
+  if (essay && essay.reviewed && result && result.modelEssay && String(result.modelEssay).trim()) {
+    return String(result.modelEssay);
+  }
+  if (essay && essay.modelEssayRes && essay.modelEssayRes.text && String(essay.modelEssayRes.text).trim()) {
+    return String(essay.modelEssayRes.text);
+  }
+  return String((result && result.modelEssay) || '');
 }
 
 // 四项都是有效数字时返回合计，任一为空或非法就返回空串，页面显示“—”

@@ -212,9 +212,66 @@ function studentProfile(workspace, studentId) {
   };
 }
 
+/* ---------- 成绩归档表：一个班的学生 × 各次作文 的成绩矩阵 ---------- */
+
+/* 学生在矩阵里的顺序与按名单绑定一致：学号小的排前面。 */
+function archiveMatrix(workspace, classId) {
+  const klass = workspace.classes.find((item) => item.id === classId);
+  if (!klass) {
+    throw Object.assign(new Error('班级不存在，可能已被删除'), { status: 404 });
+  }
+  const students = workspace.students
+    .filter((student) => student.classId === classId)
+    .sort((a, b) => {
+      const na = parseInt(String(a.seatNo || ''), 10);
+      const nb = parseInt(String(b.seatNo || ''), 10);
+      if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return na - nb;
+      if (Number.isFinite(na)) return -1;
+      if (Number.isFinite(nb)) return 1;
+      return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN');
+    });
+  // 这个班有作文的批次按时间正排列列；完全没挂作文的批次不进表
+  const batches = workspace.batches
+    .filter((batch) => (batch.essays || []).some((essay) => {
+      const student = workspace.students.find((s) => s.id === essay.studentId);
+      return student && student.classId === classId;
+    }))
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+
+  const header = ['姓名', '学号'].concat(
+    batches.map((batch) => `${batch.shortTitle || batch.title || '未命名'}(${String(batch.createdAt || '').slice(0, 10)})`)
+  );
+  const rows = [header];
+  students.forEach((student) => {
+    const line = [student.name || '', student.seatNo || ''];
+    batches.forEach((batch) => {
+      const essay = (batch.essays || []).find((item) => item.studentId === student.id);
+      const result = essay ? effectiveResult(essay) : null;
+      line.push(result && typeof result.score === 'number' ? String(result.score) : '');
+    });
+    rows.push(line);
+  });
+  const csv = rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+  return {
+    filename: `${safeName(klass.name)}_成绩归档表.csv`,
+    csv
+  };
+}
+
+function csvCell(value) {
+  const text = String(value === undefined || value === null ? '' : value);
+  if (/^[=+\-@\t\r]/.test(text.trimStart())) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function safeName(value) {
+  return String(value || '班级').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
+}
+
 module.exports = {
   classOverview,
   studentProfile,
   scoreStats,
-  tierIndex
+  tierIndex,
+  archiveMatrix
 };

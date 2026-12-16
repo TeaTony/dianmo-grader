@@ -2,7 +2,7 @@
 
 const { RUBRIC, OUTPUT_CONTRACT, QUESTION_PROMPT } = require('./rubric');
 const { extractJson, normalizeResult, isValidGrading } = require('./result');
-const { cleanText, stringArray } = require('./util');
+const { cleanText, stringArray, sleep } = require('./util');
 const { analyzeLines, boxAt } = require('./lines');
 const { decodeImage, encodeJpeg, renderLineTags, upscale } = require('./image');
 
@@ -817,6 +817,228 @@ function normalizeQuestion(parsed) {
   };
 }
 
+/* ---------- 适配水平优化范文（与本地平台同口径） ---------- */
+
+const ESSAY_PROMPT = `你是拥有 15 年苏州高新区初三英语教学及中考阅卷经验的资深教师。现在你要为一名初三学生改写一篇「适配他现有水平」的优化范文，用于学生对照学习、课后背诵模仿。
+
+【写作要求】
+1. 覆盖本条消息中列出的全部核心要点，一个都不能少。
+2. 采用标准三段式（开头—主体—结尾），使用自然过渡词（First / Besides / However / Finally / As a result 等）。
+3. 词数控制在 80–120 词，以 100 词左右为最佳。
+4. 词汇与句式必须贴合译林版初中英语教材及《义务教育英语课程标准（2022 年版）》，不得使用超纲词汇或复杂长句。难度只需略高于该生现有水平，绝不要写成远超其能力的满分范文。
+5. 尽量保留学生原文中真实可用的细节（具体物件、真实感受、真实场景），让范文读起来像这个学生自己写得出来的，而不是通用模板。
+6. 不要出现任何真实姓名、校名；需要称呼时用 Li Hua 或 I。
+7. 语气积极，不贬低学生。
+
+【输出要求】
+只输出一个 JSON 对象，不要任何解释文字，不要 markdown 代码块包裹。字段如下：
+{
+  "modelEssay": "优化范文全文（英文，纯文本，段落之间用一个换行分隔）",
+  "notes": ["2–3 条修改说明，例如：补全了第三个要点「感受或收获」；把混用的时态统一为一般过去时"],
+  "keyPhrases": ["3–5 个可迁移背诵的好词好句，中英对照，例如：give new life to 赋予新生命"]
+}`;
+
+function buildEssayUserText(batch, result) {
+  const pts = Array.isArray(batch.points) ? batch.points.filter(Boolean) : [];
+  let t = `作文题目：${batch.title || '（未填写）'}\n`;
+  if (batch.wordLimit) t += `本题词数要求：${batch.wordLimit}\n`;
+  if (batch.format) t += `文体：${batch.format}\n`;
+  if (pts.length) {
+    t += '本题核心要点（范文必须全部覆盖）：\n';
+    pts.forEach((p, i) => { t += `${i + 1}. ${p}\n`; });
+  }
+  if (result) {
+    t += `\n该篇得分：${result.score !== undefined ? result.score : '?'}/25（${result.tier || ''}）\n`;
+    const dim = result.dimensions || {};
+    t += `维度得分：内容 ${dim.content ?? '-'}/10，语言 ${dim.language ?? '-'}/10，结构 ` +
+      `${dim.structure ?? '-'}/3，书写 ${dim.handwriting ?? '-'}/2\n`;
+    if (result.problems && result.problems.length) {
+      t += '该篇主要问题：\n';
+      result.problems.forEach((p) => { t += `- ${p}\n`; });
+    }
+    if (result.transcription) t += `\n学生原文（供你参考细节，可保留其中真实可用的内容）：\n${result.transcription}\n`;
+  }
+  t += '\n请针对这名学生的水平写一篇优化范文，只返回 JSON。';
+  return t;
+}
+
+function mockModelEssay(result) {
+  return {
+    text: 'Last term, my family gave me an old bicycle.\nIt was old but it meant a lot to me, so I decided to give it new life.\nI cleaned it, painted it blue and put a new basket on it.\nNow I ride it to school every day and I feel proud of it.\nThis experience taught me that old things can become useful again if we try.',
+    notes: ['补全了题目要求的第三个要点「你的感受或收获」', '统一使用一般过去时叙述事件经过'],
+    keyPhrases: ['give new life to 赋予新生命', 'mean a lot to sb 对某人很重要', 'feel proud of 感到自豪']
+  };
+}
+
+/* 为一篇作文生成适配水平的优化范文。纯文本请求；
+   只有识别原文缺失时才退回传图，避免模型凭空编一篇与学生无关的范文。 */
+async function essayModelEssay(batch, essay, result) {
+  if (config().mock) {
+    await sleep(200);
+    return mockModelEssay(result);
+  }
+  if (!essay.imageUrl) throw new Error('这篇作文缺少图片地址，无法生成范文');
+  const valid = (d) => !!(d && String(d.modelEssay || '').trim().length > 20);
+  const hasText = !!(result && String(result.transcription || '').trim());
+  let userText = buildEssayUserText(batch, result);
+  let image = null;
+  if (!hasText) {
+    image = await fetchImage(essay.imageUrl);
+    userText += '\n\n（本条消息附带了学生作文的照片，请先看清照片里的作文原文，再据此改写。）';
+  }
+  const parsed = await askJson(ESSAY_PROMPT, userText, image, valid);
+  return {
+    text: cleanText(parsed.modelEssay, 4000),
+    notes: stringArray(parsed.notes, 5, 300),
+    keyPhrases: stringArray(parsed.keyPhrases, 8, 200)
+  };
+}
+
+/* ---------- AI 班级共性分析与教学建议（纯文本，成本低，与本地平台同口径） ---------- */
+
+const CLASS_PROMPT = `你是拥有 15 年苏州高新区初三英语教学及中考阅卷经验的资深教师。下面给你一个班级某次英语作文（苏州中考 25 分制）的统计概况，你要据此写出「面向教师」的共性分析与下一阶段教学建议。
+
+【要求】
+1. 从数据里提炼全班共性问题，不要只复述数字；要指出「为什么失分」「根子在哪里」。
+2. 教学建议要可落地、可执行，落到具体课型或训练方式（例如：就某类语法做 5 分钟随堂改错、就某个要点做范文拆解），不要空话。
+3. 语言凝练，教师视角，不写给学生看的内容。
+4. 数据里没有体现的不要编造。
+
+【输出要求】
+只输出一个 JSON 对象，不要任何解释文字，不要 markdown 代码块包裹。字段如下：
+{
+  "commonStrengths": ["全班做得好的地方，1–2 条，没有就空数组"],
+  "commonProblems": ["全班共性问题，2–4 条，每条都要点出具体表现"],
+  "guidance": ["下一阶段教学建议，3–5 条，可落地"]
+}`;
+
+function buildClassUserText(batch) {
+  const scored = (batch.essays || [])
+    .map((essay) => ({ essay: essay, r: effectiveResultOf(essay) }))
+    .filter((x) => x.r && x.r.score !== undefined && !isEmptyResultOf(x.r));
+  const n = scored.length;
+  let t = `作文题目：${batch.title || '（未填写）'}\n`;
+  const pts = (batch.points || []).filter(Boolean);
+  if (pts.length) {
+    t += '核心要点：\n';
+    pts.forEach((p, i) => { t += `${i + 1}. ${p}\n`; });
+  }
+  if (!n) { t += '\n全班概况：还没有批改结果。\n'; return t; }
+
+  const scores = scored.map((x) => x.r.score);
+  const avg = Math.round(scores.reduce((a, c) => a + c, 0) / n * 10) / 10;
+  t += '\n全班概况：\n';
+  t += `- 已批改 ${n} 篇，平均 ${avg} 分，最高 ${Math.max.apply(null, scores)}，最低 ${Math.min.apply(null, scores)}\n`;
+  const buckets = [0, 0, 0, 0, 0];
+  scores.forEach((s) => {
+    if (s >= 21) buckets[0] += 1; else if (s >= 16) buckets[1] += 1; else if (s >= 11) buckets[2] += 1; else if (s >= 6) buckets[3] += 1; else buckets[4] += 1;
+  });
+  t += `- 档次分布：一档 ${buckets[0]}，二档 ${buckets[1]}，三档 ${buckets[2]}，四档 ${buckets[3]}，五档 ${buckets[4]}\n`;
+  const dim = { content: 0, language: 0, structure: 0, handwriting: 0 };
+  scored.forEach((x) => {
+    const d = x.r.dimensions || {};
+    ['content', 'language', 'structure', 'handwriting'].forEach((k) => { dim[k] += Number(d[k]) || 0; });
+  });
+  const r1 = (v) => Math.round(v / n * 10) / 10;
+  t += `- 四维平均：内容 ${r1(dim.content)}/10，语言 ${r1(dim.language)}/10，结构 ${r1(dim.structure)}/3，书写 ${r1(dim.handwriting)}/2\n`;
+
+  if (pts.length) {
+    const lines = [];
+    pts.forEach((pt, i) => {
+      let miss = 0;
+      let seen = 0;
+      scored.forEach((x) => {
+        const pd = x.r.pointsDetail || [];
+        let p = pd[i];
+        if (!p) p = pd.find((q) => q.point && q.point === pt);
+        if (!p) return;
+        seen += 1;
+        if (!p.covered) miss += 1;
+      });
+      if (seen) lines.push(`要点 ${i + 1}「${pt}」：漏写 ${miss}/${seen} 篇`);
+    });
+    if (lines.length) t += '\n要点覆盖：\n' + lines.map((l) => `- ${l}`).join('\n') + '\n';
+  }
+
+  const tc = {};
+  scored.forEach((x) => {
+    ((x.essay.ai && x.essay.ai.errors) || []).forEach((er) => {
+      const ty = String((er && er.type) || '').trim() || '未分类';
+      tc[ty] = (tc[ty] || 0) + 1;
+    });
+  });
+  const topTypes = Object.keys(tc).map((k) => `${k} ${tc[k]} 处`).slice(0, 8);
+  if (topTypes.length) t += '\n错误类型：\n' + topTypes.map((s) => `- ${s}`).join('\n') + '\n';
+
+  let under = 0;
+  let over = 0;
+  scored.forEach((x) => {
+    const w = x.r.wordCount;
+    if (w && w < 80) under += 1;
+    else if (w && w > 120) over += 1;
+  });
+  if (under || over) t += `\n词数：低于 80 词 ${under} 篇，超出 120 词 ${over} 篇\n`;
+
+  const seen = {};
+  const problems = [];
+  scored.forEach((x) => {
+    (x.r.problems || []).forEach((p) => {
+      const k = String(p).trim();
+      if (k && !seen[k]) {
+        seen[k] = 1;
+        problems.push(k);
+      }
+    });
+  });
+  if (problems.length) {
+    t += '\n各篇代表性核心问题（去重后，最多 20 条）：\n';
+    problems.slice(0, 20).forEach((p, i) => { t += `${i + 1}. ${p}\n`; });
+  }
+  t += '\n请据此写出全班共性分析与下一阶段教学建议，只返回 JSON。';
+  return t;
+}
+
+function effectiveResultOf(essay) {
+  if (essay && essay.review && essay.review.confirmed) return essay.review;
+  return essay && essay.ai || null;
+}
+
+function isEmptyResultOf(r) {
+  if (!r) return false;
+  const text = String(r.transcription || '') + String(r.comment || '');
+  const hasList = (Array.isArray(r.problems) && r.problems.length) ||
+    (Array.isArray(r.suggestions) && r.suggestions.length) ||
+    (Array.isArray(r.deductions) && r.deductions.length) ||
+    (Array.isArray(r.pointsDetail) && r.pointsDetail.length);
+  return !text.trim() && !hasList;
+}
+
+function mockClassAnalysis() {
+  return {
+    commonStrengths: ['大部分学生能围绕题目写出完整段落，卷面书写比上次工整'],
+    commonProblems: ['「焕新的方式」普遍只写一句带过，细节支撑不足', '过去时与现在时混用，尤其是在叙述段'],
+    guidance: ['用一篇二档范文做拆解课，让学生标出三个要点分别落在哪一句', '每周一次 5 分钟随堂改错，集中练过去时动词形式']
+  };
+}
+
+async function classAnalysis(batch) {
+  if (config().mock) {
+    await sleep(200);
+    return mockClassAnalysis();
+  }
+  const parsed = await askJson(
+    CLASS_PROMPT,
+    buildClassUserText(batch),
+    null,
+    (value) => !!(value && (Array.isArray(value.commonProblems) || Array.isArray(value.guidance)))
+  );
+  return {
+    commonStrengths: stringArray(parsed.commonStrengths, 6, 300),
+    commonProblems: stringArray(parsed.commonProblems, 8, 300),
+    guidance: stringArray(parsed.guidance, 8, 300)
+  };
+}
+
 module.exports = {
   config,
   gradeEssay,
@@ -826,5 +1048,7 @@ module.exports = {
   locateAnnotations,
   mapLineItems,
   normalizeQuestion,
-  fetchImage
+  fetchImage,
+  essayModelEssay,
+  classAnalysis
 };

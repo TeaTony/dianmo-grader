@@ -1,7 +1,7 @@
 'use strict';
 
 const zlib = require('zlib');
-const { effectiveResult, dimensionTotal } = require('./result');
+const { effectiveResult, dimensionTotal, effectiveModelEssay } = require('./result');
 
 const CRC_TABLE = (() => {
   const table = new Int32Array(256);
@@ -198,6 +198,27 @@ function buildReportDocx(batch, essays, studentsById) {
           { after: 40 }
         ));
         parts.push(paragraph(run(result.comment, { size: 20 }), { after: 100, indent: 160 }));
+      }
+      const modelText = effectiveModelEssay(essay);
+      if (modelText) {
+        const meta = essay.modelEssayRes && essay.modelEssayRes.text === modelText ? essay.modelEssayRes : null;
+        parts.push(paragraph(run('五、为你改写的范文（照着读三遍，把好句子抄下来）', { head: true, bold: true, size: 23 }), { after: 40 }));
+        modelText.split('\n').filter(Boolean).forEach((line) => {
+          parts.push(paragraph(run(line, { size: 20 }), { after: 30, indent: 160 }));
+        });
+        if (meta && Array.isArray(meta.notes) && meta.notes.length) {
+          parts.push(paragraph(run('为什么这样改：', { bold: true, size: 20, color: '475569' }), { after: 20, indent: 160 }));
+          meta.notes.forEach((note) => {
+            parts.push(paragraph(run(`· ${note}`, { size: 20 }), { after: 20, indent: 220 }));
+          });
+        }
+        if (meta && Array.isArray(meta.keyPhrases) && meta.keyPhrases.length) {
+          parts.push(paragraph(run('背下来能加分的好词好句：', { bold: true, size: 20, color: '2563EB' }), { after: 20, indent: 160 }));
+          meta.keyPhrases.forEach((phrase) => {
+            parts.push(paragraph(run(`· ${phrase}`, { size: 20 }), { after: 20, indent: 220 }));
+          });
+        }
+        parts.push(paragraph(run(' ', { size: 8 }), { after: 60 }));
       }
     } else {
       parts.push(paragraph(run('本篇尚未生成有效批改结果。', { size: 22, color: '94A3B8' })));

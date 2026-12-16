@@ -51,7 +51,16 @@ Page({
       min: '—',
       ungraded: 0,
       tiers: []
-    }
+    },
+    // 登分表：编号 / 姓名 / 考号 / 得分 / 档次，一键复制进 Excel
+    scoreRows: [],
+    scoreTsv: '',
+    // 范文生成进度
+    modelJob: { running: false, done: 0, total: 0 },
+    modelMissing: 0,
+    // AI 班级共性分析
+    analysis: null,
+    analysisLoading: false
   },
 
   pollTimer: null,
@@ -114,12 +123,36 @@ Page({
     const percent = job.total ? Math.min(100, Math.round(((job.completed || 0) / job.total) * 100)) : essays.length
       ? Math.round((graded / essays.length) * 100)
       : 0;
+    // 登分表：按编号排序，姓名/考号来自绑定的名单
+    const scoreRows = essays.slice().sort((a, b) => (a.no || 0) - (b.no || 0)).map((essay) => {
+      const result = effectiveResult(essay);
+      return {
+        id: essay.id,
+        no: essay.no,
+        name: essay.studentId ? (studentMap[essay.studentId] || {}).name || '' : '',
+        seatNo: essay.studentId ? (studentMap[essay.studentId] || {}).seatNo || '' : '',
+        score: result && typeof result.score === 'number' ? String(result.score) : '',
+        tier: result && result.tier ? String(result.tier).slice(0, 7) : '',
+        status: essay.reviewed ? '已复核' : (essay.status === 'error' ? '批改失败' : (essay.status === 'done' ? '待复核' : '未批改'))
+      };
+    });
+    const scoreTsv = ['编号\t姓名\t考号\t得分\t档次\t状态']
+      .concat(scoreRows.map((row) => [row.no, row.name, row.seatNo, row.score, row.tier, row.status].join('\t')))
+      .join('\n');
+    const modelMissing = essays.filter((essay) => {
+      const result = effectiveResult(essay);
+      return result && essay.status === 'done' && !modelEssayText(essay);
+    }).length;
     this.setData({
       loading: false,
       error: '',
       batch,
       essays,
       stats: batchStats(essays),
+      scoreRows,
+      scoreTsv,
+      modelMissing,
+      analysis: batch.classAnalysis || null,
       gradeState: job.state || 'idle',
       gradePercent: percent,
       gradeText: job.state === 'running'
@@ -554,6 +587,90 @@ Page({
     }
   },
 
+  /* ---------- 登分表 ---------- */
+
+  copyScoreTable() {
+    if (!this.data.scoreTsv) {
+      api.toast('这一批还没有可复制的登分数据');
+      return;
+    }
+    wx.setClipboardData({
+      data: this.data.scoreTsv,
+      success: () => api.toast('登分表已复制，可直接粘贴进 Excel 或学校系统', 'success')
+    });
+  },
+
+  /* ---------- 生成范文 ---------- */
+
+  async generateModels() {
+    if (this.data.modelJob.running) return;
+    if (this.data.gradeState === 'running') {
+      api.toast('等这批改完再生成范文');
+      return;
+    }
+    const targets = this.data.essays.filter((essay) => {
+      const result = effectiveResult(essay);
+      return essay.status === 'done' && result && !modelEssayText(essay);
+    });
+    if (!targets.length) {
+      api.toast('范文已齐，没有需要生成的');
+      return;
+    }
+    this.setData({ modelJob: { running: true, done: 0, total: targets.length, percent: 0 } });
+    let failed = 0;
+    for (let index = 0; index < targets.length; index += 1) {
+      this.setData({
+        'modelJob.done': index,
+        'modelJob.total': targets.length,
+        'modelJob.percent': Math.round((index / targets.length) * 100)
+      });
+      try {
+        await api.call('/api/essay/model', {
+          batchId: this.data.id,
+          essayId: targets[index].id
+        }, 'POST', { timeout: 120000 });
+      } catch (_) {
+        failed += 1;
+      }
+    }
+    this.setData({ modelJob: { running: false, done: targets.length, total: targets.length, percent: 100 } });
+    api.toast(failed ? `范文生成完成，${targets.length - failed} 篇成功，${failed} 篇失败` : '范文已生成', failed ? '' : 'success');
+    await this.load();
+  },
+
+  /* ---------- AI 班级共性分析 ---------- */
+
+  async loadAnalysis() {
+    if (this.data.analysisLoading) return;
+    const batch = this.data.batch || {};
+    const done = (batch.essays || []).some((essay) => essay.status === 'done');
+    if (!done) {
+      api.toast('这批还没有批改结果');
+      return;
+    }
+    const regenerate = !!this.data.analysis;
+    if (regenerate) {
+      const confirmed = await new Promise((resolve) => {
+        wx.showModal({
+          title: '重新生成？',
+          content: '会用当前这批最新的批改结果重新做一次共性分析，覆盖上一次。',
+          success: (res) => resolve(!!res.confirm)
+        });
+      });
+      if (!confirmed) return;
+    }
+    this.setData({ analysisLoading: true });
+    try {
+      const body = await api.call('/api/batch/analysis', { batchId: this.data.id }, 'POST', { timeout: 120000 });
+      this.setData({ analysis: body.analysis || null, 'batch.classAnalysis': body.analysis || null });
+      api.toast('共性分析已生成', 'success');
+    } catch (error) {
+      api.toast(error.message || '生成失败');
+    } finally {
+      this.setData({ analysisLoading: false });
+    }
+  },
+
   async exportCsv() {
     try {
       wx.showLoading({ title: '生成成绩表' });
@@ -641,6 +758,18 @@ Page({
 function effectiveResult(essay) {
   if (essay.review && essay.review.confirmed) return essay.review;
   return essay.ai || null;
+}
+
+/* 这篇的范文口径：教师复核里改过的优先，其次单独生成的 modelEssayRes */
+function modelEssayText(essay) {
+  const result = effectiveResult(essay);
+  if (essay.reviewed && result && result.modelEssay && String(result.modelEssay).trim()) {
+    return String(result.modelEssay);
+  }
+  if (essay.modelEssayRes && essay.modelEssayRes.text && String(essay.modelEssayRes.text).trim()) {
+    return String(essay.modelEssayRes.text);
+  }
+  return String((result && result.modelEssay) || '');
 }
 
 /* 批次统计：平均/最高/最低 + 档次分布，全部按本页作文现算。 */

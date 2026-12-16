@@ -148,6 +148,18 @@ function effectiveResult(essay) {
   return essay && essay.ai || null;
 }
 
+/* 范文口径：教师复核里改过的优先，其次单独生成的 modelEssayRes，最后批改时顺带生成的。 */
+function effectiveModelEssay(essay) {
+  const result = effectiveResult(essay);
+  if (essay && essay.reviewed && result && result.modelEssay && String(result.modelEssay).trim()) {
+    return String(result.modelEssay);
+  }
+  if (essay && essay.modelEssayRes && essay.modelEssayRes.text && String(essay.modelEssayRes.text).trim()) {
+    return String(essay.modelEssayRes.text);
+  }
+  return String((result && result.modelEssay) || '');
+}
+
 /* 教师修订识别文字后，词数以修订后的文本重新统计。 */
 function countEnglishWords(text) {
   return String(text || '').trim().split(/\s+/).filter(Boolean).length;
@@ -161,6 +173,7 @@ module.exports = {
   tierName,
   dimensionTotal,
   effectiveResult,
+  effectiveModelEssay,
   deriveIdentifier,
   countEnglishWords
 };

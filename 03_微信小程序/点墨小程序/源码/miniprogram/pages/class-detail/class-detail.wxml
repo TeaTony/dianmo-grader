@@ -34,8 +34,11 @@
       <button class="btn-ghost action-btn" loading="{{importing || paste.importing}}" bindtap="importRoster">
         导入名单
       </button>
+      <button class="btn-ghost action-btn" loading="{{exporting}}" disabled="{{exporting}}" bindtap="exportArchive">
+        成绩归档表
+      </button>
     </view>
-    <view class="muted small import-tip">从 Excel 复制姓名学号粘贴进来，或从聊天记录选表格文件。</view>
+    <view class="muted small import-tip">归档表：这个班每个学生历次作文的成绩矩阵，期末统计用。名单从 Excel 复制粘贴或选表格文件导入。</view>
 
     <view class="section-head list-head">
       <view class="title">学生名单</view>

@@ -1,8 +1,8 @@
 'use strict';
 
 const { uid, cleanText, stringArray, safeFileBase } = require('./util');
-const { gradeEssay, locateAnnotations, shortBatchTitle } = require('./ai');
-const { effectiveResult, dimensionTotal, deriveIdentifier, countEnglishWords } = require('./result');
+const { gradeEssay, locateAnnotations, shortBatchTitle, essayModelEssay, classAnalysis } = require('./ai');
+const { effectiveResult, dimensionTotal, deriveIdentifier, countEnglishWords, isEmptyResult, effectiveModelEssay } = require('./result');
 const { buildReportDocx } = require('./docx');
 
 const activeJobs = new Map();
@@ -736,6 +736,66 @@ function csvCell(value) {
   return `"${text.replace(/"/g, '""')}"`;
 }
 
+/* ---------- 适配水平优化范文 ---------- */
+
+async function essayModel(store, ownerKey, body) {
+  // 模型调用放在写锁外：生成一篇范文可能要十几秒，不能占着全局写锁
+  const workspace = await store.read(ownerKey);
+  const batch = findBatch(workspace, body.batchId);
+  if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
+  const essay = batch.essays.find((item) => item.id === body.essayId);
+  if (!essay) throw Object.assign(new Error('作文记录不存在'), { status: 404 });
+  const result = effectiveResult(essay);
+  if (!result || isEmptyResult(result)) {
+    throw Object.assign(new Error('这篇还没有批改结果，先完成批改再生成范文'), { status: 400 });
+  }
+  const built = await essayModelEssay(batch, essay, result);
+  return store.mutate(ownerKey, (fresh) => {
+    const currentBatch = findBatch(fresh, body.batchId);
+    const currentEssay = currentBatch && currentBatch.essays.find((item) => item.id === body.essayId);
+    if (!currentBatch || !currentEssay) {
+      throw Object.assign(new Error('这篇作文或所在批次已被删除，范文未能保存'), { status: 404 });
+    }
+    // 教师在复核里改过范文时不覆盖：以老师拍板的为准
+    const reviewText = currentEssay.reviewed && currentEssay.review && currentEssay.review.modelEssay
+      ? String(currentEssay.review.modelEssay).trim() : '';
+    if (!reviewText) {
+      currentEssay.modelEssayRes = {
+        text: built.text,
+        notes: built.notes,
+        keyPhrases: built.keyPhrases,
+        at: new Date().toISOString()
+      };
+    }
+    return { essay: publicBatch(currentEssay), modelEssay: built };
+  });
+}
+
+/* ---------- AI 班级共性分析与教学建议 ---------- */
+
+async function batchAnalysis(store, ownerKey, batchId) {
+  const workspace = await store.read(ownerKey);
+  const batch = findBatch(workspace, batchId);
+  if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
+  const scored = (batch.essays || []).some((essay) => {
+    const r = effectiveResult(essay);
+    return r && r.score !== undefined && !isEmptyResult(r);
+  });
+  if (!scored) throw Object.assign(new Error('这个批次还没有批改结果，先批改再生成共性分析'), { status: 400 });
+  const built = await classAnalysis(batch);
+  return store.mutate(ownerKey, (fresh) => {
+    const currentBatch = findBatch(fresh, batchId);
+    if (!currentBatch) throw Object.assign(new Error('批次已被删除，分析未能保存'), { status: 404 });
+    currentBatch.classAnalysis = {
+      commonStrengths: built.commonStrengths,
+      commonProblems: built.commonProblems,
+      guidance: built.guidance,
+      at: new Date().toISOString()
+    };
+    return { batch: publicBatch(currentBatch), analysis: currentBatch.classAnalysis };
+  });
+}
+
 module.exports = {
   batchSummary,
   createBatch,
@@ -753,5 +813,8 @@ module.exports = {
   bindEssay,
   bindBatchByOrder,
   exportCsv,
-  exportDocx
+  exportDocx,
+  essayModel,
+  batchAnalysis,
+  effectiveModelEssay
 };

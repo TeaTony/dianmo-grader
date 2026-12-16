@@ -293,6 +293,22 @@ function createHandler(store) {
         });
       }
 
+      if (url.pathname === '/api/essay/model' && req.method === 'POST') {
+        const made = await domain.essayModel(store, auth.ownerKey, body);
+        return sendJson(res, 200, { ok: true, essay: made.result.essay, modelEssay: made.result.modelEssay });
+      }
+
+      if (url.pathname === '/api/batch/analysis' && req.method === 'POST') {
+        const made = await domain.batchAnalysis(store, auth.ownerKey, cleanText(body.batchId, 80));
+        return sendJson(res, 200, { ok: true, batch: made.result.batch, analysis: made.result.analysis });
+      }
+
+      if (url.pathname === '/api/archive.csv' && req.method === 'POST') {
+        const workspace = await store.read(auth.ownerKey);
+        const matrix = stats.archiveMatrix(workspace, cleanText(body.classId, 80));
+        return sendJson(res, 200, { ok: true, filename: matrix.filename, csv: matrix.csv });
+      }
+
       return sendJson(res, 404, { ok: false, error: '接口不存在' });
     } catch (error) {
       return sendJson(res, error.status || 500, errorPayload(error));

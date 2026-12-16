@@ -170,6 +170,62 @@
       </view>
     </view>
 
+    <view wx:if="{{modelJob.running}}" class="card progress-card">
+      <view class="row-between">
+        <view class="section-title">正在生成范文 {{modelJob.done}} / {{modelJob.total}}</view>
+        <text class="muted small">{{modelJob.percent}}%</text>
+      </view>
+      <view class="progress grade-progress">
+        <view class="progress-inner" style="width: {{modelJob.percent}}%"></view>
+      </view>
+      <view class="muted small progress-hint">每篇十几秒，逐篇生成适配该生水平的范文。</view>
+    </view>
+
+    <view wx:if="{{analysis || stats.hasStats}}" class="card analysis-card">
+      <view class="row-between">
+        <view class="section-title">班级共性分析</view>
+        <button class="export-link" loading="{{analysisLoading}}" disabled="{{analysisLoading}}" bindtap="loadAnalysis">
+          {{analysis ? '重新生成' : '生成分析'}}
+        </button>
+      </view>
+      <block wx:if="{{analysis}}">
+        <view wx:if="{{analysis.commonStrengths.length}}" class="analysis-sec">
+          <view class="analysis-label ok-text">做得好的</view>
+          <view wx:for="{{analysis.commonStrengths}}" wx:key="index" class="analysis-line">· {{item}}</view>
+        </view>
+        <view wx:if="{{analysis.commonProblems.length}}" class="analysis-sec">
+          <view class="analysis-label danger-text">共性存在的问题</view>
+          <view wx:for="{{analysis.commonProblems}}" wx:key="index" class="analysis-line">· {{item}}</view>
+        </view>
+        <view wx:if="{{analysis.guidance.length}}" class="analysis-sec">
+          <view class="analysis-label">下一阶段教学建议</view>
+          <view wx:for="{{analysis.guidance}}" wx:key="index" class="analysis-line">· {{item}}</view>
+        </view>
+        <view class="muted small analysis-foot">AI 生成，供备课参考，最终以课堂实际为准。{{analysis.at ? '生成于 ' + analysis.at : ''}}</view>
+      </block>
+      <view wx:else class="muted small">批完一个批次点一次：AI 把全班数据综合成「做得好 / 共性问题 / 教学建议」，直接给上课用。</view>
+    </view>
+
+    <view wx:if="{{scoreRows.length}}" class="card score-table-card">
+      <view class="row-between">
+        <view class="section-title">登分表</view>
+        <button class="export-link" bindtap="copyScoreTable">复制登分表</button>
+      </view>
+      <view class="score-head score-row">
+        <text class="sc-no">编号</text><text class="sc-name">姓名</text><text class="sc-seat">考号</text>
+        <text class="sc-score">得分</text><text class="sc-tier">档次</text><text class="sc-state">状态</text>
+      </view>
+      <view wx:for="{{scoreRows}}" wx:key="id" class="score-row">
+        <text class="sc-no">{{item.no}}</text>
+        <text class="sc-name">{{item.name || '—'}}</text>
+        <text class="sc-seat">{{item.seatNo || '—'}}</text>
+        <text class="sc-score">{{item.score || '—'}}</text>
+        <text class="sc-tier">{{item.tier || '—'}}</text>
+        <text class="sc-state">{{item.status}}</text>
+      </view>
+      <view class="muted small score-hint">复制后直接粘贴进 Excel / 学校登分系统，不会串列。姓名考号来自名单绑定。</view>
+    </view>
+
     <view class="section-head">
       <view class="title">作文列表</view>
       <view class="head-buttons">
@@ -178,6 +234,7 @@
           class="export-link order-link"
           bindtap="bindByOrder"
         >按名单绑定</button>
+        <button wx:if="{{modelMissing}}" class="export-link order-link" bindtap="generateModels">生成范文 {{modelMissing}} 篇</button>
         <button class="export-link" bindtap="exportCsv">导出成绩表</button>
       </view>
     </view>

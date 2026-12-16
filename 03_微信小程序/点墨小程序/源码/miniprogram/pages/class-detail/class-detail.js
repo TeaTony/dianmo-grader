@@ -21,6 +21,8 @@ Page({
       saving: false
     },
     importing: false,
+    // 归档表导出中
+    exporting: false,
     // 粘贴名单导入弹层
     paste: {
       visible: false,
@@ -356,5 +358,65 @@ Page({
 
   retry() {
     this.load();
+  },
+
+  /* ---------- 成绩归档表：学生 × 各次作文 的成绩矩阵 ---------- */
+
+  async exportArchive() {
+    if (this.data.exporting) return;
+    this.setData({ exporting: true });
+    try {
+      const body = await api.call('/api/archive.csv', { classId: this.data.id });
+      wx.showActionSheet({
+        itemList: ['复制归档表', '分享归档表文件'],
+        success: (choice) => {
+          if (choice.tapIndex === 0) {
+            wx.setClipboardData({
+              data: body.csv,
+              success: () => api.toast('归档表已复制', 'success')
+            });
+          } else {
+            this.saveCsv(body.filename, body.csv);
+          }
+        }
+      });
+    } catch (error) {
+      api.toast(error.message || '生成失败');
+    } finally {
+      this.setData({ exporting: false });
+    }
+  },
+
+  saveCsv(filename, csv) {
+    const target = `${wx.env.USER_DATA_PATH}/${safeFileName(filename)}`;
+    wx.getFileSystemManager().writeFile({
+      filePath: target,
+      data: `\ufeff${csv}`,
+      encoding: 'utf8',
+      success: () => {
+        if (wx.shareFileMessage) {
+          wx.shareFileMessage({
+            filePath: target,
+            fileName: safeFileName(filename),
+            fail: () => this.showFileFallback(target)
+          });
+        } else {
+          this.showFileFallback(target);
+        }
+      },
+      fail: () => api.toast('保存文件失败')
+    });
+  },
+
+  showFileFallback(path) {
+    wx.showModal({
+      title: '文件已保存',
+      content: `当前微信版本不能直接分享，可先用「复制归档表」。文件位置：${path}`,
+      showCancel: false
+    });
   }
 });
+
+function safeFileName(name) {
+  return String(name || '成绩归档表.csv').replace(/[\\/:*?"<>|]/g, '_');
+}
