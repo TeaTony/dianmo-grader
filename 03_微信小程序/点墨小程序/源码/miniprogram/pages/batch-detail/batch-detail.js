@@ -52,9 +52,6 @@ Page({
       ungraded: 0,
       tiers: []
     },
-    // 登分表：编号 / 姓名 / 考号 / 得分 / 档次，一键复制进 Excel
-    scoreRows: [],
-    scoreTsv: '',
     // 范文生成进度
     modelJob: { running: false, done: 0, total: 0 },
     modelMissing: 0,
@@ -123,22 +120,6 @@ Page({
     const percent = job.total ? Math.min(100, Math.round(((job.completed || 0) / job.total) * 100)) : essays.length
       ? Math.round((graded / essays.length) * 100)
       : 0;
-    // 登分表：按编号排序，姓名/考号来自绑定的名单
-    const scoreRows = essays.slice().sort((a, b) => (a.no || 0) - (b.no || 0)).map((essay) => {
-      const result = effectiveResult(essay);
-      return {
-        id: essay.id,
-        no: essay.no,
-        name: essay.studentId ? (studentMap[essay.studentId] || {}).name || '' : '',
-        seatNo: essay.studentId ? (studentMap[essay.studentId] || {}).seatNo || '' : '',
-        score: result && typeof result.score === 'number' ? String(result.score) : '',
-        tier: result && result.tier ? String(result.tier).slice(0, 7) : '',
-        status: essay.reviewed ? '已复核' : (essay.status === 'error' ? '批改失败' : (essay.status === 'done' ? '待复核' : '未批改'))
-      };
-    });
-    const scoreTsv = ['编号\t姓名\t考号\t得分\t档次\t状态']
-      .concat(scoreRows.map((row) => [row.no, row.name, row.seatNo, row.score, row.tier, row.status].join('\t')))
-      .join('\n');
     const modelMissing = essays.filter((essay) => {
       const result = effectiveResult(essay);
       return result && essay.status === 'done' && !modelEssayText(essay);
@@ -149,8 +130,6 @@ Page({
       batch,
       essays,
       stats: batchStats(essays),
-      scoreRows,
-      scoreTsv,
       modelMissing,
       analysis: batch.classAnalysis || null,
       gradeState: job.state || 'idle',
@@ -273,6 +252,7 @@ Page({
         className: batch.className || '',
         wordLimit: batch.wordLimit || '',
         format: batch.format || '',
+        maxScore: batch.maxScore ? String(batch.maxScore) : '',
         points: (batch.points || []).length ? batch.points.slice() : ['']
       }
     });
@@ -368,6 +348,7 @@ Page({
       shortTitle: this.data.edit.shortTitle.trim(),
       wordLimit: this.data.edit.wordLimit.trim(),
       format: this.data.edit.format.trim(),
+      maxScore: (this.data.edit.maxScore || '').trim(),
       points
     };
     const origClassId = batch.classId || '';
@@ -384,9 +365,11 @@ Page({
     this.setData({ 'edit.saving': true });
     try {
       const body = await api.call('/api/batch/update', patch);
+      const maxChanged = Number(patch.maxScore || 25) !== Number(batch.maxScore || 25);
       const relevant = patch.title !== (batch.title || '')
         || patch.wordLimit !== (batch.wordLimit || '')
         || patch.format !== (batch.format || '')
+        || maxChanged
         || JSON.stringify(patch.points) !== JSON.stringify(batch.points || []);
       this.setData({ 'edit.visible': false, 'edit.saving': false });
       this.applyBatch(body.batch);
@@ -405,8 +388,8 @@ Page({
     const done = essays.filter((essay) => essay.status === 'done').length;
     if (!essays.length || !done) return;
     wx.showModal({
-      title: '按新题目重新批改？',
-      content: `题目或评分要求已更新。要把这批 ${essays.length} 篇作文按新题目重新批改吗？之前的手工修改会被覆盖。`,
+      title: '按新口径重新批改？',
+      content: `题目、要求或满分已更新。要把这批 ${essays.length} 篇作文重新批改吗？之前的手工修改会被覆盖，分数会按新满分折算。`,
       confirmText: '重新批改',
       cancelText: '暂不',
       success: (result) => {
@@ -585,19 +568,6 @@ Page({
     } finally {
       this.setData({ deleting: false });
     }
-  },
-
-  /* ---------- 登分表 ---------- */
-
-  copyScoreTable() {
-    if (!this.data.scoreTsv) {
-      api.toast('这一批还没有可复制的登分数据');
-      return;
-    }
-    wx.setClipboardData({
-      data: this.data.scoreTsv,
-      success: () => api.toast('登分表已复制，可直接粘贴进 Excel 或学校系统', 'success')
-    });
   },
 
   /* ---------- 生成范文 ---------- */

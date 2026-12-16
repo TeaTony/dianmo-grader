@@ -443,30 +443,6 @@
   font-size: 26rpx;
 }
 
-/* ---------- 登分表 ---------- */
-.score-table-card { margin-top: 20rpx; }
-.score-row {
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-  font-size: 25rpx;
-  color: var(--ink-2, #334155);
-  padding: 10rpx 0;
-  border-bottom: 1rpx solid rgba(148, 163, 184, 0.18);
-}
-.score-head {
-  color: var(--ink-3, #64748b);
-  font-size: 23rpx;
-  border-bottom: 1rpx solid rgba(148, 163, 184, 0.35);
-}
-.sc-no { width: 64rpx; flex: none; }
-.sc-name { width: 130rpx; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sc-seat { width: 90rpx; flex: none; }
-.sc-score { width: 80rpx; flex: none; font-weight: 700; }
-.sc-tier { width: 96rpx; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sc-state { flex: 1; text-align: right; color: var(--ink-3, #64748b); font-size: 23rpx; }
-.score-hint { margin-top: 12rpx; }
-
 /* ---------- 班级共性分析 ---------- */
 .analysis-card { margin-top: 20rpx; }
 .analysis-sec { margin-top: 14rpx; }

@@ -74,10 +74,17 @@
             <input class="input" value="{{edit.wordLimit}}" placeholder="如 80—100 词" data-field="wordLimit" bindinput="onEditInput" />
           </view>
           <view class="field">
-            <text class="label">文体</text>
-            <input class="input" value="{{edit.format}}" placeholder="如 书信/邮件" data-field="format" bindinput="onEditInput" />
+            <text class="label">本题满分</text>
+            <input class="input" type="number" value="{{edit.maxScore}}" placeholder="默认 25" data-field="maxScore" bindinput="onEditInput" />
           </view>
         </view>
+
+        <view class="field">
+          <text class="label">文体</text>
+          <input class="input" value="{{edit.format}}" placeholder="如 书信/邮件" data-field="format" bindinput="onEditInput" />
+        </view>
+
+        <view class="muted small" style="margin: -8rpx 0 20rpx;">改满分后已出的分不会自动变，保存后按提示重新批改，才会按新满分折算</view>
 
         <view class="field">
           <text class="label">本题核心要点</text>
@@ -204,26 +211,6 @@
         <view class="muted small analysis-foot">AI 生成，供备课参考，最终以课堂实际为准。{{analysis.at ? '生成于 ' + analysis.at : ''}}</view>
       </block>
       <view wx:else class="muted small">批完一个批次点一次：AI 把全班数据综合成「做得好 / 共性问题 / 教学建议」，直接给上课用。</view>
-    </view>
-
-    <view wx:if="{{scoreRows.length}}" class="card score-table-card">
-      <view class="row-between">
-        <view class="section-title">登分表</view>
-        <button class="export-link" bindtap="copyScoreTable">复制登分表</button>
-      </view>
-      <view class="score-head score-row">
-        <text class="sc-no">编号</text><text class="sc-name">姓名</text><text class="sc-seat">考号</text>
-        <text class="sc-score">得分</text><text class="sc-tier">档次</text><text class="sc-state">状态</text>
-      </view>
-      <view wx:for="{{scoreRows}}" wx:key="id" class="score-row">
-        <text class="sc-no">{{item.no}}</text>
-        <text class="sc-name">{{item.name || '—'}}</text>
-        <text class="sc-seat">{{item.seatNo || '—'}}</text>
-        <text class="sc-score">{{item.score || '—'}}</text>
-        <text class="sc-tier">{{item.tier || '—'}}</text>
-        <text class="sc-state">{{item.status}}</text>
-      </view>
-      <view class="muted small score-hint">复制后直接粘贴进 Excel / 学校登分系统，不会串列。姓名考号来自名单绑定。</view>
     </view>
 
     <view class="section-head">

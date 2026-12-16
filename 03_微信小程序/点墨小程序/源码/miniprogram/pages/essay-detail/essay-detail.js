@@ -10,6 +10,20 @@ const DIMENSIONS = [
   { key: 'handwriting', label: '书写', max: 2 }
 ];
 const DIMENSION_KEYS = DIMENSIONS.map((item) => item.key);
+// 批次满分：留空按 25；四维上限按比例折算，只影响展示与录入
+function batchMaxOf(batch) {
+  const value = Number(batch && batch.maxScore);
+  return Number.isFinite(value) && value >= 5 && value <= 100 ? Math.round(value) : 25;
+}
+function dimMaxTextOf(maxScore) {
+  const factor = maxScore / 25;
+  const texts = {};
+  DIMENSIONS.forEach((item) => {
+    const max = Math.round(item.max * factor * 10) / 10;
+    texts[item.key] = Number.isInteger(max) ? String(max) : max.toFixed(1);
+  });
+  return texts;
+}
 // 红框的可触摸下限（px）：AI 返回的框太小时放大到这个尺寸，否则拖不到
 const MIN_BOX_W = 24;
 const MIN_BOX_H = 16;
@@ -21,7 +35,6 @@ Page({
     loading: true,
     error: '',
     activeTab: 'overview',
-    lectureSeg: 'topic',
     modelNotes: [],
     modelKeyPhrases: [],
     modelResAt: '',
@@ -29,6 +42,8 @@ Page({
     coveredCount: 0,
     batch: null,
     essay: null,
+    maxScore: 25,
+    dimMaxText: { content: '10', language: '10', structure: '3', handwriting: '2' },
     studentText: '',
     result: null,
     annotatedHtml: '',
@@ -129,6 +144,8 @@ Page({
         loading: false,
         batch: body.batch,
         essay,
+        maxScore: batchMaxOf(body.batch),
+        dimMaxText: dimMaxTextOf(batchMaxOf(body.batch)),
         studentText,
         result,
         annotatedHtml: buildAnnotatedEssayHtml(transcription, errors),
@@ -137,9 +154,6 @@ Page({
         modelNotes: (essay.modelEssayRes && essay.modelEssayRes.notes) || [],
         modelKeyPhrases: (essay.modelEssayRes && essay.modelEssayRes.keyPhrases) || [],
         modelResAt: (essay.modelEssayRes && essay.modelEssayRes.at) || '',
-        lectureSeg: 'topic',
-        lectureProblems: (result && result.problems) || [],
-        lectureSuggestions: (result && result.suggestions) || [],
         coveredCount: pointsDetail.filter((point) => point.covered).length,
         imgReady: false,
         imageUrl: '',
@@ -616,13 +630,6 @@ Page({
     } finally {
       this.setData({ aiEditing: false });
     }
-  },
-
-  /* ---------- 讲评模式 ---------- */
-
-  setLectureSeg(event) {
-    const seg = event.currentTarget.dataset.seg;
-    if (seg && seg !== this.data.lectureSeg) this.setData({ lectureSeg: seg });
   },
 
   /* ---------- 适配水平优化范文 ---------- */

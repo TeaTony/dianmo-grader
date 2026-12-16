@@ -15,7 +15,7 @@
           </view>
           <view class="score-input-line">
             <text class="score-value">{{form.score === '' ? '—' : form.score}}</text>
-            <text class="score-max">/25</text>
+            <text class="score-max">/{{maxScore}}</text>
           </view>
         </view>
         <picker range="{{tiers}}" value="{{tierIndex}}" bindchange="onTierChange">
@@ -29,19 +29,19 @@
       <view class="dimension-row">
         <view class="dimension">
           <input class="dimension-input" type="number" value="{{form.content}}" data-field="content" bindinput="onDimensionInput" />
-          <text class="dimension-label">内容 /10</text>
+          <text class="dimension-label">内容 /{{dimMaxText.content}}</text>
         </view>
         <view class="dimension">
           <input class="dimension-input" type="number" value="{{form.language}}" data-field="language" bindinput="onDimensionInput" />
-          <text class="dimension-label">语言 /10</text>
+          <text class="dimension-label">语言 /{{dimMaxText.language}}</text>
         </view>
         <view class="dimension">
           <input class="dimension-input" type="number" value="{{form.structure}}" data-field="structure" bindinput="onDimensionInput" />
-          <text class="dimension-label">结构 /3</text>
+          <text class="dimension-label">结构 /{{dimMaxText.structure}}</text>
         </view>
         <view class="dimension">
           <input class="dimension-input" type="number" value="{{form.handwriting}}" data-field="handwriting" bindinput="onDimensionInput" />
-          <text class="dimension-label">书写 /2</text>
+          <text class="dimension-label">书写 /{{dimMaxText.handwriting}}</text>
         </view>
       </view>
 
@@ -165,87 +165,6 @@
           data-tab="points"
           bindtap="onTabChange"
         >要点核对 <text wx:if="{{form.pointsDetail.length}}" class="tab-count">{{form.pointsDetail.length}}</text></view>
-        <view
-          wx:if="{{result}}"
-          class="tab-item {{activeTab === 'lecture' ? 'active' : ''}}"
-          hover-class="hv-press"
-          data-tab="lecture"
-          bindtap="onTabChange"
-        >讲评</view>
-      </view>
-    </view>
-
-    <view class="tab-panel" hidden="{{activeTab !== 'lecture'}}">
-      <view class="card">
-        <view class="lecture-seg-bar">
-          <view class="lecture-seg {{lectureSeg === 'topic' ? 'on' : ''}}" hover-class="hv-press" data-seg="topic" bindtap="setLectureSeg">审题与要点</view>
-          <view class="lecture-seg {{lectureSeg === 'errors' ? 'on' : ''}}" hover-class="hv-press" data-seg="errors" bindtap="setLectureSeg">语言纠错</view>
-          <view class="lecture-seg {{lectureSeg === 'upgrade' ? 'on' : ''}}" hover-class="hv-press" data-seg="upgrade" bindtap="setLectureSeg">升格与范文</view>
-          <view class="lecture-seg {{lectureSeg === 'text' ? 'on' : ''}}" hover-class="hv-press" data-seg="text" bindtap="setLectureSeg">学生原文</view>
-        </view>
-
-        <block wx:if="{{lectureSeg === 'topic'}}">
-          <view wx:if="{{!form.pointsDetail.length}}" class="muted detail-empty">暂无要点核对明细</view>
-          <view wx:for="{{form.pointsDetail}}" wx:key="index" class="lecture-point {{item.covered ? 'covered' : 'missed'}}">
-            <text class="lecture-point-chip">{{item.covered ? '已写' : '漏写'}}</text>
-            <view class="grow">
-              <view class="lecture-point-text">{{item.point}}</view>
-              <view wx:if="{{item.note}}" class="muted small">{{item.note}}</view>
-            </view>
-          </view>
-          <view wx:if="{{form.deductions.length}}" class="lecture-sec">
-            <view class="lecture-sec-title">硬性扣分</view>
-            <view wx:for="{{form.deductions}}" wx:key="index" class="analysis-line">· {{item}}</view>
-          </view>
-        </block>
-
-        <block wx:if="{{lectureSeg === 'errors'}}">
-          <view wx:if="{{!form.errors.length}}" class="muted detail-empty">这篇没有逐句纠错</view>
-          <view wx:for="{{form.errors}}" wx:key="index" class="lecture-error">
-            <view class="lecture-error-line">
-              <text class="lecture-no">{{index + 1}}</text>
-              <text class="lecture-wrong">{{item.text}}</text>
-              <text wx:if="{{item.fix}}" class="lecture-arrow">→</text>
-              <text wx:if="{{item.fix}}" class="lecture-fix">{{item.fix}}</text>
-            </view>
-            <view wx:if="{{item.type || item.note}}" class="muted small lecture-error-meta">
-              {{item.type}}{{item.type && item.note ? '　' : ''}}{{item.note}}
-            </view>
-          </view>
-        </block>
-
-        <block wx:if="{{lectureSeg === 'upgrade'}}">
-          <view wx:if="{{lectureProblems.length}}" class="lecture-sec">
-            <view class="lecture-sec-title">主要问题</view>
-            <view wx:for="{{lectureProblems}}" wx:key="index" class="analysis-line">· {{item}}</view>
-          </view>
-          <view wx:if="{{lectureSuggestions.length}}" class="lecture-sec">
-            <view class="lecture-sec-title">怎么提高</view>
-            <view wx:for="{{lectureSuggestions}}" wx:key="index" class="analysis-line">· {{item}}</view>
-          </view>
-          <view class="lecture-sec">
-            <view class="lecture-sec-title">为你改写的范文（照着读三遍，把好句子抄下来）</view>
-            <view wx:if="{{!form.modelEssay}}" class="muted detail-empty">还没有范文。点下面「生成范文」，AI 会写一篇适配这位学生水平的。</view>
-            <view wx:else class="lecture-essay">{{form.modelEssay}}</view>
-            <button class="btn-ai lecture-gen" loading="{{modelGenerating}}" disabled="{{modelGenerating}}" bindtap="generateModel">
-              {{form.modelEssay ? '重新生成' : '生成范文'}}
-            </button>
-            <view wx:if="{{modelNotes.length}}" class="lecture-sec">
-              <view class="lecture-sec-title">为什么这样改</view>
-              <view wx:for="{{modelNotes}}" wx:key="index" class="analysis-line">· {{item}}</view>
-            </view>
-            <view wx:if="{{modelKeyPhrases.length}}" class="lecture-sec">
-              <view class="lecture-sec-title">背下来能加分的好词好句</view>
-              <view wx:for="{{modelKeyPhrases}}" wx:key="index" class="analysis-line phrase-line">· {{item}}</view>
-            </view>
-          </view>
-        </block>
-
-        <block wx:if="{{lectureSeg === 'text'}}">
-          <view wx:if="{{!form.transcription}}" class="muted detail-empty">暂无识别原文</view>
-          <rich-text wx:else class="lecture-orig" nodes="{{annotatedHtml}}"></rich-text>
-          <view class="muted small lecture-orig-foot">红底为批改痕迹；讲评时可对照上方「语言纠错」逐条过。</view>
-        </block>
       </view>
     </view>
 
@@ -306,9 +225,15 @@
           data-field="modelEssay"
           bindinput="onFieldInput"
         ></textarea>
-        <view wx:if="{{modelNotes.length}}" class="ai-edit-tip">为什么这样改：{{modelNotes}}</view>
-        <view wx:if="{{modelKeyPhrases.length}}" class="ai-edit-tip">好词好句：{{modelKeyPhrases}}</view>
-        <view class="ai-edit-tip">范文会写进学生报告，讲评时切到「讲评 → 升格与范文」看排版好的版本。</view>
+        <view wx:if="{{modelNotes.length}}" class="lecture-sec">
+          <view class="lecture-sec-title">为什么这样改</view>
+          <view wx:for="{{modelNotes}}" wx:key="index" class="analysis-line">· {{item}}</view>
+        </view>
+        <view wx:if="{{modelKeyPhrases.length}}" class="lecture-sec">
+          <view class="lecture-sec-title">背下来能加分的好词好句</view>
+          <view wx:for="{{modelKeyPhrases}}" wx:key="index" class="analysis-line phrase-line">· {{item}}</view>
+        </view>
+        <view class="ai-edit-tip">范文会写进学生报告。</view>
       </view>
     </view>
 
