@@ -1,7 +1,10 @@
 'use strict';
 
 const { RUBRIC, OUTPUT_CONTRACT, QUESTION_PROMPT } = require('./rubric');
-const { extractJson, normalizeResult, isValidGrading } = require('./result');
+const {
+  extractJson, normalizeResult, isValidGrading,
+  TIERS, batchMaxScore, dimensionMaxes, dimensionMaxText, scaleResult
+} = require('./result');
 const { cleanText, stringArray, sleep } = require('./util');
 const { analyzeLines, boxAt } = require('./lines');
 const { decodeImage, encodeJpeg, renderLineTags, upscale } = require('./image');
@@ -106,7 +109,7 @@ function buildCommentEditText(batch, essay, result, draft) {
     .map((error) => `${error.text || ''}${error.fix ? ` → ${error.fix}` : ''}${error.type ? `（${error.type}）` : ''}`);
   let text = '';
   text += `作文题目：${batch.title || '（未填写）'}\n`;
-  text += `得分：${value.score === undefined ? '未知' : value.score} / 25\n`;
+  text += `得分：${value.score === undefined ? '未知' : value.score} / ${batchMaxScore(batch)}\n`;
   text += `档次：${value.tier || '未知'}\n`;
   text += `四维：内容 ${dimensions.content || 0}，语言 ${dimensions.language || 0}，结构 ${dimensions.structure || 0}，书写 ${dimensions.handwriting || 0}\n`;
   if (missingPoints.length) text += `未覆盖要点：${missingPoints.join('；')}\n`;
@@ -284,9 +287,10 @@ function mockResult(batch, essay) {
 
 async function gradeEssay(batch, essay) {
   const settings = config();
+  const maxScore = batchMaxScore(batch);
   if (settings.mock) {
     await new Promise((resolve) => setTimeout(resolve, 450));
-    return mockResult(batch, essay);
+    return scaleResult(mockResult(batch, essay), maxScore);
   }
   if (!essay.imageUrl) throw new Error('这篇作文缺少临时图片地址，请重新上传');
   const image = await fetchImage(essay.imageUrl);
@@ -296,7 +300,8 @@ async function gradeEssay(batch, essay) {
     image,
     isValidGrading
   );
-  return normalizeResult(parsed);
+  // AI 始终按 25 分制批改，落库前折算到批次满分
+  return scaleResult(normalizeResult(parsed), maxScore);
 }
 
 async function parseQuestion(imageUrl) {
@@ -848,10 +853,12 @@ function buildEssayUserText(batch, result) {
     pts.forEach((p, i) => { t += `${i + 1}. ${p}\n`; });
   }
   if (result) {
-    t += `\n该篇得分：${result.score !== undefined ? result.score : '?'}/25（${result.tier || ''}）\n`;
+    const max = batchMaxScore(batch);
+    const dimMax = dimensionMaxes(max);
+    t += `\n该篇得分：${result.score !== undefined ? result.score : '?'}/${max}（${result.tier || ''}）\n`;
     const dim = result.dimensions || {};
-    t += `维度得分：内容 ${dim.content ?? '-'}/10，语言 ${dim.language ?? '-'}/10，结构 ` +
-      `${dim.structure ?? '-'}/3，书写 ${dim.handwriting ?? '-'}/2\n`;
+    t += `维度得分：内容 ${dim.content ?? '-'}/${dimensionMaxText(dimMax.content)}，语言 ${dim.language ?? '-'}/${dimensionMaxText(dimMax.language)}，结构 ` +
+      `${dim.structure ?? '-'}/${dimensionMaxText(dimMax.structure)}，书写 ${dim.handwriting ?? '-'}/${dimensionMaxText(dimMax.handwriting)}\n`;
     if (result.problems && result.problems.length) {
       t += '该篇主要问题：\n';
       result.problems.forEach((p) => { t += `- ${p}\n`; });
@@ -896,7 +903,8 @@ async function essayModelEssay(batch, essay, result) {
 
 /* ---------- AI 班级共性分析与教学建议（纯文本，成本低，与本地平台同口径） ---------- */
 
-const CLASS_PROMPT = `你是拥有 15 年苏州高新区初三英语教学及中考阅卷经验的资深教师。下面给你一个班级某次英语作文（苏州中考 25 分制）的统计概况，你要据此写出「面向教师」的共性分析与下一阶段教学建议。
+function classPrompt(maxScore) {
+  return `你是拥有 15 年苏州高新区初三英语教学及中考阅卷经验的资深教师。下面给你一个班级某次英语作文（满分 ${batchMaxScore({ maxScore })} 分）的统计概况，你要据此写出「面向教师」的共性分析与下一阶段教学建议。
 
 【要求】
 1. 从数据里提炼全班共性问题，不要只复述数字；要指出「为什么失分」「根子在哪里」。
@@ -911,6 +919,7 @@ const CLASS_PROMPT = `你是拥有 15 年苏州高新区初三英语教学及中
   "commonProblems": ["全班共性问题，2–4 条，每条都要点出具体表现"],
   "guidance": ["下一阶段教学建议，3–5 条，可落地"]
 }`;
+}
 
 function buildClassUserText(batch) {
   const scored = (batch.essays || [])
@@ -930,8 +939,10 @@ function buildClassUserText(batch) {
   t += '\n全班概况：\n';
   t += `- 已批改 ${n} 篇，平均 ${avg} 分，最高 ${Math.max.apply(null, scores)}，最低 ${Math.min.apply(null, scores)}\n`;
   const buckets = [0, 0, 0, 0, 0];
-  scores.forEach((s) => {
-    if (s >= 21) buckets[0] += 1; else if (s >= 16) buckets[1] += 1; else if (s >= 11) buckets[2] += 1; else if (s >= 6) buckets[3] += 1; else buckets[4] += 1;
+  // 满分折算后分数线会跟着变，档次文字始终按 25 分制原档生成，直接按档次归桶更稳
+  scored.forEach((x) => {
+    const index = TIERS.indexOf(String(x.r.tier || ''));
+    if (index >= 0) buckets[index] += 1; else buckets[4] += 1;
   });
   t += `- 档次分布：一档 ${buckets[0]}，二档 ${buckets[1]}，三档 ${buckets[2]}，四档 ${buckets[3]}，五档 ${buckets[4]}\n`;
   const dim = { content: 0, language: 0, structure: 0, handwriting: 0 };
@@ -940,7 +951,8 @@ function buildClassUserText(batch) {
     ['content', 'language', 'structure', 'handwriting'].forEach((k) => { dim[k] += Number(d[k]) || 0; });
   });
   const r1 = (v) => Math.round(v / n * 10) / 10;
-  t += `- 四维平均：内容 ${r1(dim.content)}/10，语言 ${r1(dim.language)}/10，结构 ${r1(dim.structure)}/3，书写 ${r1(dim.handwriting)}/2\n`;
+  const dimMax = dimensionMaxes(batchMaxScore(batch));
+  t += `- 四维平均：内容 ${r1(dim.content)}/${dimensionMaxText(dimMax.content)}，语言 ${r1(dim.language)}/${dimensionMaxText(dimMax.language)}，结构 ${r1(dim.structure)}/${dimensionMaxText(dimMax.structure)}，书写 ${r1(dim.handwriting)}/${dimensionMaxText(dimMax.handwriting)}\n`;
 
   if (pts.length) {
     const lines = [];
@@ -1027,7 +1039,7 @@ async function classAnalysis(batch) {
     return mockClassAnalysis();
   }
   const parsed = await askJson(
-    CLASS_PROMPT,
+    classPrompt(batchMaxScore(batch)),
     buildClassUserText(batch),
     null,
     (value) => !!(value && (Array.isArray(value.commonProblems) || Array.isArray(value.guidance)))

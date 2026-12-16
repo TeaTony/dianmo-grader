@@ -165,6 +165,89 @@ function countEnglishWords(text) {
   return String(text || '').trim().split(/\s+/).filter(Boolean).length;
 }
 
+/* ---------- 批次满分折算 ---------- */
+/* AI 批改始终按 25 分制（内容 10 / 语言 10 / 结构 3 / 书写 2）。
+   批次填了其它满分时，落库前把总分和四维小分按比例折算。
+   四维取整用「最大余数法」，保证折算后四维合计与总分严格相等。 */
+
+const DIM_KEYS = ['content', 'language', 'structure', 'handwriting'];
+const RAW_DIM_MAX = { content: 10, language: 10, structure: 3, handwriting: 2 };
+const RAW_MAX = 25;
+
+const TIERS = ['一档（优秀）', '二档（良好）', '三档（合格）', '四档（较差）', '五档（极差）'];
+
+function normalizeMaxScore(value) {
+  if (value === undefined || value === null || value === '') return RAW_MAX;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return RAW_MAX;
+  return Math.round(Math.min(100, Math.max(5, parsed)));
+}
+
+function batchMaxScore(batch) {
+  return batch && batch.maxScore !== undefined && batch.maxScore !== null && batch.maxScore !== ''
+    ? normalizeMaxScore(batch.maxScore)
+    : RAW_MAX;
+}
+
+/* 折算后各维上限：保留一位小数（如 20 分制下结构 2.4、书写 1.6） */
+function dimensionMaxes(maxScore) {
+  const factor = normalizeMaxScore(maxScore) / RAW_MAX;
+  const maxes = {};
+  DIM_KEYS.forEach((key) => {
+    maxes[key] = Math.round(RAW_DIM_MAX[key] * factor * 10) / 10;
+  });
+  return maxes;
+}
+
+/* 上限的展示文案：整数不带小数点，小数保留一位 */
+function dimensionMaxText(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '—';
+  return Number.isInteger(num) ? String(num) : num.toFixed(1);
+}
+
+function scaleDimensions(dimensions, total, maxScore) {
+  const factor = normalizeMaxScore(maxScore) / RAW_MAX;
+  const ideals = DIM_KEYS.map((key) => (Number(dimensions[key]) || 0) * factor);
+  const scaled = ideals.map((ideal) => Math.floor(ideal));
+  let deficit = total - scaled.reduce((sum, value) => sum + value, 0);
+  while (deficit < 0) {
+    const biggest = scaled.reduce((acc, value, index) => (value > scaled[acc] ? index : acc), 0);
+    if (scaled[biggest] <= 0) break;
+    scaled[biggest] -= 1;
+    deficit += 1;
+  }
+  // 先按小数部分从大到小补，上限取比例上限四舍五入；补不动再放宽到向上取整
+  [Math.round, Math.ceil].forEach((capMode) => {
+    const order = ideals
+      .map((ideal, index) => ({ index, frac: ideal - Math.floor(ideal) }))
+      .sort((a, b) => b.frac - a.frac || a.index - b.index);
+    order.forEach(({ index }) => {
+      const cap = Math.max(0, Math.round(RAW_DIM_MAX[DIM_KEYS[index]] * factor * 10) / 10);
+      const limit = capMode === Math.round ? Math.round(cap) : Math.ceil(cap - 0.001);
+      if (deficit > 0 && scaled[index] < limit) {
+        scaled[index] += 1;
+        deficit -= 1;
+      }
+    });
+  });
+  return scaled;
+}
+
+function scaleResult(result, maxScore) {
+  const max = normalizeMaxScore(maxScore);
+  if (max === RAW_MAX) return result;
+  const factor = max / RAW_MAX;
+  const total = Math.round((Number(result && result.score) || 0) * factor);
+  const values = scaleDimensions(result && result.dimensions, total, max);
+  const dimensions = {};
+  DIM_KEYS.forEach((key, index) => { dimensions[key] = values[index]; });
+  return Object.assign({}, result, {
+    score: values.reduce((sum, value) => sum + value, 0),
+    dimensions
+  });
+}
+
 module.exports = {
   extractJson,
   normalizeResult,
@@ -175,5 +258,15 @@ module.exports = {
   effectiveResult,
   effectiveModelEssay,
   deriveIdentifier,
-  countEnglishWords
+  countEnglishWords,
+  TIERS,
+  DIM_KEYS,
+  RAW_DIM_MAX,
+  RAW_MAX,
+  normalizeMaxScore,
+  batchMaxScore,
+  dimensionMaxes,
+  dimensionMaxText,
+  scaleDimensions,
+  scaleResult
 };

@@ -25,7 +25,7 @@
       <view class="row-between">
         <view>
           <view class="avg-value">{{stats.avg === null ? '—' : stats.avg}}</view>
-          <view class="muted small">平均分（满分 25）</view>
+          <view class="muted small">平均分（各批次满分下）</view>
         </view>
         <view class="stat-grid">
           <view wx:for="{{statCells}}" wx:for-item="cell" wx:key="label" class="stat-cell">

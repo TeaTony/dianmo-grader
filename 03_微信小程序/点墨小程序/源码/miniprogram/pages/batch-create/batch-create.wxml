@@ -55,10 +55,17 @@
       </view>
     </view>
 
-    <view class="field">
-      <text class="label">文体</text>
-      <input class="input" value="{{format}}" placeholder="如 记叙文 / 书信" bindinput="onFormatInput" />
+    <view class="two-col">
+      <view class="field">
+        <text class="label">文体</text>
+        <input class="input" value="{{format}}" placeholder="如 记叙文 / 书信" bindinput="onFormatInput" />
+      </view>
+      <view class="field">
+        <text class="label">本题满分</text>
+        <input class="input" type="number" value="{{maxScore}}" placeholder="默认 25" bindinput="onMaxScoreInput" />
+      </view>
     </view>
+    <view class="muted small" style="margin: -8rpx 0 20rpx;">填了别的满分（如 20、15），批改仍按中考标准评分，再按比例折算成这个满分</view>
 
     <view class="field">
       <view class="row-between">

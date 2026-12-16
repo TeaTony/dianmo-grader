@@ -12,6 +12,7 @@ Page({
     classIndex: 0,
     wordLimit: '',
     format: '',
+    maxScore: '',
     points: [''],
     questionImage: '',
     parsing: false,
@@ -67,6 +68,10 @@ Page({
 
   onFormatInput(event) {
     this.setData({ format: event.detail.value });
+  },
+
+  onMaxScoreInput(event) {
+    this.setData({ maxScore: event.detail.value });
   },
 
   onPointInput(event) {
@@ -152,6 +157,8 @@ Page({
         format: this.data.format.trim(),
         points
       };
+      const maxScore = Number(this.data.maxScore);
+      if (Number.isFinite(maxScore) && maxScore > 0) payload.maxScore = maxScore;
       if (usePicker) {
         // 选了具体班级就挂 classId，批改完可以按名单顺序绑定学生
         payload.classId = this.data.classIndex > 0

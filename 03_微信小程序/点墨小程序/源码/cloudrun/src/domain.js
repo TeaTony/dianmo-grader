@@ -2,7 +2,10 @@
 
 const { uid, cleanText, stringArray, safeFileBase } = require('./util');
 const { gradeEssay, locateAnnotations, shortBatchTitle, essayModelEssay, classAnalysis } = require('./ai');
-const { effectiveResult, dimensionTotal, deriveIdentifier, countEnglishWords, isEmptyResult, effectiveModelEssay } = require('./result');
+const {
+  effectiveResult, dimensionTotal, deriveIdentifier, countEnglishWords, isEmptyResult, effectiveModelEssay,
+  batchMaxScore, dimensionMaxes, dimensionMaxText
+} = require('./result');
 const { buildReportDocx } = require('./docx');
 
 const activeJobs = new Map();
@@ -109,6 +112,8 @@ async function createBatch(store, ownerKey, body) {
       className: klass ? klass.name : cleanText(body.className, 80),
       wordLimit: cleanText(body.wordLimit, 80),
       format: cleanText(body.format, 80),
+      // 本题满分：AI 仍按 25 分制批改，出分后按比例折算；留空默认 25
+      maxScore: batchMaxScore(body),
       points,
       createdAt: new Date().toISOString(),
       essays: [],
@@ -156,6 +161,11 @@ async function updateBatch(store, ownerKey, body) {
     }
     if (body.wordLimit !== undefined) batch.wordLimit = cleanText(body.wordLimit, 80);
     if (body.format !== undefined) batch.format = cleanText(body.format, 80);
+    if (body.maxScore !== undefined) {
+      // 折算只发生在批改落库那一刻：改满分不影响已出的分，
+      // 要按新满分重新出分走整批重批（前端保存后会主动问一次）
+      batch.maxScore = batchMaxScore({ maxScore: body.maxScore });
+    }
     if (body.points !== undefined) {
       const points = stringArray(body.points, 20, 500);
       if (!points.length) throw Object.assign(new Error('请至少填写一个核心要点'), { status: 400 });
@@ -538,14 +548,18 @@ async function saveReview(store, ownerKey, body) {
     if (!essay) throw Object.assign(new Error('作文记录不存在'), { status: 404 });
     const review = body.review && typeof body.review === 'object' ? body.review : {};
     const dimensionsInput = review.dimensions || {};
-    const dimensionLimits = { content: 10, language: 10, structure: 3, handwriting: 2 };
+    // 四维上限跟随批次满分折算（如 20 分制：内容 0—8、结构 0—2.4）
+    const dimensionLimits = dimensionMaxes(batchMaxScore(batch));
+    const dimensionNames = { content: '内容', language: '语言', structure: '结构', handwriting: '书写' };
     const dimensions = {};
     for (const key of Object.keys(dimensionLimits)) {
       const value = Number(dimensionsInput[key]);
       if (!Number.isFinite(value) || value < 0 || value > dimensionLimits[key]) {
-        throw Object.assign(new Error('四维得分不合法：内容 0—10、语言 0—10、结构 0—3、书写 0—2'), { status: 400 });
+        throw Object.assign(new Error(
+          `四维得分不合法：${dimensionNames[key]} 0—${dimensionMaxText(dimensionLimits[key])}`
+        ), { status: 400 });
       }
-      dimensions[key] = Math.round(value);
+      dimensions[key] = Math.round(value * 10) / 10;
     }
     // 总分只认四维合计，不再单独提交或单独生成
     const score = dimensions.content + dimensions.language + dimensions.structure + dimensions.handwriting;

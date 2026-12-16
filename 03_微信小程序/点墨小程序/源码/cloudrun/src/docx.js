@@ -1,7 +1,10 @@
 'use strict';
 
 const zlib = require('zlib');
-const { effectiveResult, dimensionTotal, effectiveModelEssay } = require('./result');
+const {
+  effectiveResult, dimensionTotal, effectiveModelEssay,
+  batchMaxScore, dimensionMaxes, dimensionMaxText
+} = require('./result');
 
 const CRC_TABLE = (() => {
   const table = new Int32Array(256);
@@ -155,15 +158,17 @@ function buildReportDocx(batch, essays, studentsById) {
     ));
     parts.push(paragraph(run(`作文题目：${batch.title || '—'}`, { head: true, bold: true, size: 23 }), { after: 80 }));
     if (result) {
+      const maxScore = batchMaxScore(batch);
+      const dimMax = dimensionMaxes(maxScore);
       parts.push(paragraph(
         run('得分：', { head: true, bold: true, size: 23 }) +
         run(String(result.score), { head: true, bold: true, size: 34, color: '2563EB' }) +
-        run(` / 25　　${result.tier || ''}`, { head: true, bold: true, size: 23, color: 'F97316' }),
+        run(` / ${maxScore}　　${result.tier || ''}`, { head: true, bold: true, size: 23, color: 'F97316' }),
         { after: 100 }
       ));
       parts.push(paragraph(run(
-        `内容 ${dimensions.content ?? '—'}/10　语言 ${dimensions.language ?? '—'}/10　` +
-        `结构 ${dimensions.structure ?? '—'}/3　书写 ${dimensions.handwriting ?? '—'}/2　` +
+        `内容 ${dimensions.content ?? '—'}/${dimensionMaxText(dimMax.content)}　语言 ${dimensions.language ?? '—'}/${dimensionMaxText(dimMax.language)}　` +
+        `结构 ${dimensions.structure ?? '—'}/${dimensionMaxText(dimMax.structure)}　书写 ${dimensions.handwriting ?? '—'}/${dimensionMaxText(dimMax.handwriting)}　` +
         `四维合计 ${dimensionTotal(result)} 分`,
         { size: 20, color: '475569' }
       ), { after: 120 }));
