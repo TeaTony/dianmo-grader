@@ -120,7 +120,11 @@ function createHandler(store) {
 
       if (url.pathname === '/api/batch/update' && req.method === 'POST') {
         const updated = await domain.updateBatch(store, auth.ownerKey, body);
-        return sendJson(res, 200, { ok: true, batch: updated.result });
+        // 批次刚挂上班级：之前识别过但没绑定的作文排队重扫（串行，不拦返回）
+        (updated.result.rescanIds || []).forEach((essayId) => {
+          domain.scheduleAutoIdentity(store, auth.ownerKey, body.id, essayId);
+        });
+        return sendJson(res, 200, { ok: true, batch: updated.result.batch });
       }
 
       if (url.pathname === '/api/batch/delete' && req.method === 'POST') {
@@ -196,6 +200,10 @@ function createHandler(store) {
          批次没挂班级时按传入班名建班并挂到批次上。 */
       if (url.pathname === '/api/essay/confirm-name' && req.method === 'POST') {
         const confirmed = await domain.confirmEssayName(store, auth.ownerKey, body);
+        // 刚把班挂上：同批识别过但没绑定的作文排队重扫（串行，不拦返回）
+        (confirmed.result.rescanIds || []).forEach((essayId) => {
+          domain.scheduleAutoIdentity(store, auth.ownerKey, body.batchId, essayId);
+        });
         return sendJson(res, 200, {
           ok: true,
           essay: confirmed.result.essay,

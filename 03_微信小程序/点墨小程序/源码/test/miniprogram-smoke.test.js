@@ -836,6 +836,99 @@ test('详情页未绑定时学生行给确认卷面姓名入口并调 confirm-na
   assert.equal(confirmed.data.className, '', '批次已挂班级时不传班名');
 });
 
+test('批次页一键识别姓名：问班名、建班挂批次、逐篇重扫', async () => {
+  const originalCall = app.call;
+  const originalModal = global.wx.showModal;
+  const originalToast = global.wx.showToast;
+  const originalTempUrls = global.wx.cloud.getTempFileURL;
+  const calls = [];
+  const modals = [];
+  app.call = async (route, options) => {
+    calls.push({ route, data: options && options.data });
+    if (route === '/api/class/create') return { ok: true, class: { id: 'c_95', name: '九五班' } };
+    if (route === '/api/batch/update') return { ok: true, batch: { id: 'b_2', classId: 'c_95' } };
+    if (route === '/api/essay/identity') {
+      return { ok: true, essay: { id: 'e_1' }, matchedBy: '', name: '王小华', note: '' };
+    }
+    if (route.startsWith('/api/batch/get')) {
+      return {
+        ok: true,
+        batch: { id: 'b_2', title: 'T', points: [], essays: [], gradeJob: { state: 'idle' } },
+        classes: [],
+        students: []
+      };
+    }
+    throw new Error(`未模拟接口：${route}`);
+  };
+  global.wx.showModal = (options) => {
+    modals.push(options);
+    options.success({ confirm: true, content: '九五班' });
+  };
+  global.wx.showToast = () => {};
+  global.wx.cloud.getTempFileURL = async ({ fileList }) => ({
+    fileList: fileList.map((item) => ({
+      status: 0,
+      fileID: item.fileID,
+      tempFileURL: `https://example.myqcloud.com/${item.fileID.split('/').pop()}`
+    }))
+  });
+
+  const page = Object.assign({}, batchDetailPage, {
+    data: {
+      id: 'b_2',
+      batch: { classId: '', className: '' },
+      essays: [{
+        id: 'e_1',
+        no: 1,
+        studentBound: false,
+        studentId: '',
+        identity: { name: '王小华', seatNo: '18' },
+        nameCandidates: [],
+        idFileId: 'cloud://x/1_id.jpg'
+      }],
+      classes: [],
+      students: [],
+      picked: [],
+      uploading: false,
+      idScanJob: { running: false, done: 0, total: 0 }
+    },
+    setData(patch) {
+      Object.keys(patch).forEach((key) => {
+        const parts = key.split('.');
+        let target = this.data;
+        for (let index = 0; index < parts.length - 1; index += 1) {
+          target = target[parts[index]];
+        }
+        target[parts[parts.length - 1]] = patch[key];
+      });
+    },
+    async load() {}
+  });
+
+  try {
+    await page.scanAllNames();
+  } finally {
+    app.call = originalCall;
+    global.wx.showModal = originalModal;
+    global.wx.showToast = originalToast;
+    global.wx.cloud.getTempFileURL = originalTempUrls;
+  }
+
+  assert.equal(modals.length, 1, '批次没挂班级时应问一次班名');
+  assert.match(modals[0].title, /哪个班/);
+  assert.ok(calls.some((item) => item.route === '/api/class/create' && item.data.name === '九五班'), '应建班');
+  assert.deepEqual(
+    calls.find((item) => item.route === '/api/batch/update'),
+    { route: '/api/batch/update', data: { id: 'b_2', classId: 'c_95' } },
+    '应把班挂到批次上'
+  );
+  const scanned = calls.find((item) => item.route === '/api/essay/identity');
+  assert.ok(scanned, '应逐篇调识别接口');
+  assert.equal(scanned.data.essayId, 'e_1');
+  assert.equal(scanned.data.imageUrl, 'https://example.myqcloud.com/1_id.jpg', '重扫要续一次原图临时链接');
+  assert.equal(page.data.idScanJob.running, false, '结束后进度状态要收回');
+});
+
 test('WXML 标签成对闭合', () => {
   const pageRoot = path.join(root, 'miniprogram', 'pages');
   // 只遍历页面目录，跳过 .DS_Store、.mimosa 之类工具落下的隐藏物

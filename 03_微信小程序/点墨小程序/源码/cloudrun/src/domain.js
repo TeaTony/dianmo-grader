@@ -150,6 +150,9 @@ async function updateBatch(store, ownerKey, body) {
   return store.mutate(ownerKey, (workspace) => {
     const batch = findBatch(workspace, body.id);
     if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
+    // 批次从「没挂班级」到「挂上班级」的那一刻，之前识别过但没绑定的作文（有原图、非手动绑定）
+    // 就有名单可对了——返回这批作文 id，由路由层排队重扫
+    const prevClassId = batch.classId || '';
     if (body.title !== undefined) batch.title = cleanText(body.title, 2000) || '未命名作文题';
     if (body.shortTitle !== undefined) batch.shortTitle = cleanText(body.shortTitle, 30);
     if (body.classId !== undefined) {
@@ -172,7 +175,12 @@ async function updateBatch(store, ownerKey, body) {
       if (!points.length) throw Object.assign(new Error('请至少填写一个核心要点'), { status: 400 });
       batch.points = points;
     }
-    return publicBatch(batch);
+    const rescanIds = !prevClassId && batch.classId
+      ? batch.essays
+        .filter((essay) => essay.idFileId && !essay.studentId && !(essay.identity && essay.identity.source === 'manual'))
+        .map((essay) => essay.id)
+      : [];
+    return { batch: publicBatch(batch), rescanIds };
   });
 }
 
@@ -759,7 +767,9 @@ async function confirmEssayName(store, ownerKey, body) {
     if (!klass) {
       throw Object.assign(new Error('这个批次还没挂班级，先填一个班级名，名单按班级归档'), { status: 400 });
     }
-    if (!batch.classId) {
+    // 确认姓名顺手把班挂上时，同批其它识别过但没绑定的作文也有名单可对了——返回去排队重扫
+    const attachedClass = !batch.classId;
+    if (attachedClass) {
       batch.classId = klass.id;
       batch.className = klass.name;
     }
@@ -795,11 +805,18 @@ async function confirmEssayName(store, ownerKey, body) {
       updatedAt: new Date().toISOString()
     };
     essay.nameCandidates = [];
+    const rescanIds = attachedClass
+      ? batch.essays
+        .filter((item) => item.id !== essay.id && item.idFileId && !item.studentId
+          && !(item.identity && item.identity.source === 'manual'))
+        .map((item) => item.id)
+      : [];
     return {
       essay: publicBatch(essay),
       student: { id: student.id, classId: klass.id, name: student.name, seatNo: student.seatNo || '' },
       createdStudent,
-      createdClass
+      createdClass,
+      rescanIds
     };
   });
 }

@@ -217,6 +217,13 @@
       <view class="title">作文列表</view>
       <view class="head-buttons">
         <button
+          wx:if="{{essays.length}}"
+          class="export-link order-link"
+          loading="{{idScanJob.running}}"
+          disabled="{{idScanJob.running}}"
+          bindtap="scanAllNames"
+        >{{idScanJob.running ? '识别中 ' + idScanJob.done + '/' + idScanJob.total : '识别姓名'}}</button>
+        <button
           wx:if="{{batch.classId}}"
           class="export-link order-link"
           bindtap="bindByOrder"

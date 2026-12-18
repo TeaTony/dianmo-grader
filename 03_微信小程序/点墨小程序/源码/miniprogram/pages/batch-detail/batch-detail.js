@@ -62,6 +62,8 @@ Page({
     },
     // 范文生成进度
     modelJob: { running: false, done: 0, total: 0 },
+    // 卷面姓名一键重扫进度
+    idScanJob: { running: false, done: 0, total: 0 },
     modelMissing: 0,
     // AI 班级共性分析
     analysis: null,
@@ -639,6 +641,60 @@ Page({
       api.toast(error.message || '识别失败');
     } finally {
       this.setData({ 'bindSheet.scanning': false });
+    }
+  },
+
+  /* 一键重扫全批卷面姓名：只扫带原图、没绑定、非手动绑定的作文。
+     批次没挂班级时先问一次班名（建班挂批次），挂上后识别结果就有名单可入。 */
+  async scanAllNames() {
+    if (this.data.idScanJob.running) return;
+    const targets = this.data.essays.filter((essay) =>
+      essay.idFileId && !essay.studentBound && !(essay.identity && essay.identity.source === 'manual'));
+    if (!targets.length) {
+      api.toast(this.data.essays.some((essay) => essay.idFileId)
+        ? '没绑定的卷子里没有带原图的'
+        : '先上传作文照片');
+      return;
+    }
+    try {
+      if (!(this.data.batch && this.data.batch.classId)) {
+        const className = await promptText('这些作文归到哪个班？', this.data.batch.className || '', '如 九二班');
+        if (!className) return;
+        const classes = this.data.classes || [];
+        const existing = classes.find((item) => item.name === className);
+        let classId = existing ? existing.id : '';
+        if (!classId) {
+          const created = await api.call('/api/class/create', { name: className });
+          classId = created.class.id;
+        }
+        await api.call('/api/batch/update', { id: this.data.id, classId });
+      }
+      this.setData({ idScanJob: { running: true, done: 0, total: targets.length } });
+      const urlMap = await api.getTempUrls(targets.map((essay) => essay.idFileId));
+      let failed = 0;
+      for (let index = 0; index < targets.length; index += 1) {
+        const essay = targets[index];
+        try {
+          const imageUrl = urlMap[essay.idFileId];
+          if (!imageUrl) throw new Error('没有取得原图地址');
+          await api.call('/api/essay/identity', {
+            batchId: this.data.id,
+            essayId: essay.id,
+            imageUrl
+          }, 'POST', { timeout: 120000 });
+        } catch (_) {
+          failed += 1;
+        }
+        this.setData({ 'idScanJob.done': index + 1 });
+      }
+      api.toast(failed
+        ? `识别完成，${targets.length - failed} 篇成功，${failed} 篇失败`
+        : `已识别 ${targets.length} 篇`, failed ? '' : 'success');
+      await this.load();
+    } catch (error) {
+      api.toast(error.message || '识别失败');
+    } finally {
+      this.setData({ 'idScanJob.running': false });
     }
   },
 

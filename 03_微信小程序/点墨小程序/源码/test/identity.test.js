@@ -379,6 +379,64 @@ test('确认姓名：姓名不合法返回 400', async () => {
   assert.match(bad.body.error, /2—4 字/);
 });
 
+/* ---------- 挂上班级后自动重扫同批未绑定作文 ---------- */
+
+test('确认姓名挂上班级后，同批没绑定的作文自动重扫入班', async () => {
+  const batch = await request('POST', '/api/batch/create', {
+    title: '挂班重扫批次', points: ['要点一']
+  }, 'teacher-id4');
+  const batchId = batch.body.batch.id;
+  const essay1 = await registerWithId(batchId, 'teacher-id4');
+  const essay2 = await registerWithId(batchId, 'teacher-id4');
+  // 批次没挂班级：两篇都识别了但没人可绑
+  await waitUntil(async () => {
+    const got = await request('GET', `/api/batch/get?id=${batchId}`, undefined, 'teacher-id4');
+    return got.body.batch.essays.every((item) => item.identity && item.identity.name);
+  });
+
+  // 确认第一篇姓名并建班：第二篇应排队重扫并自动入班绑定
+  const confirmed = await request('POST', '/api/essay/confirm-name', {
+    batchId, essayId: essay1.id, name: '王小华', className: '九五班'
+  }, 'teacher-id4');
+  assert.equal(confirmed.status, 200);
+
+  await waitUntil(async () => {
+    const got = await request('GET', `/api/batch/get?id=${batchId}`, undefined, 'teacher-id4');
+    const second = got.body.batch.essays.find((item) => item.id === essay2.id);
+    return !!second.studentId;
+  });
+  const got = await request('GET', `/api/batch/get?id=${batchId}`, undefined, 'teacher-id4');
+  const second = got.body.batch.essays.find((item) => item.id === essay2.id);
+  assert.equal(second.identity.name, '同学甲');
+  assert.equal(second.idScan.autoAdded, true);
+});
+
+test('批次改挂班级后，同批没绑定的作文自动重扫入班', async () => {
+  const cls = await request('POST', '/api/class/create', { name: '九六班' }, 'teacher-id5');
+  assert.equal(cls.body.ok, true);
+  const classId = cls.body.class.id;
+  const batch = await request('POST', '/api/batch/create', {
+    title: '改挂班级批次', points: ['要点一']
+  }, 'teacher-id5');
+  const batchId = batch.body.batch.id;
+  const essay = await registerWithId(batchId, 'teacher-id5');
+  await waitUntil(async () => {
+    const got = await request('GET', `/api/batch/get?id=${batchId}`, undefined, 'teacher-id5');
+    return !!(got.body.batch.essays[0].identity && got.body.batch.essays[0].identity.name);
+  });
+
+  const updated = await request('POST', '/api/batch/update', { id: batchId, classId }, 'teacher-id5');
+  assert.equal(updated.status, 200);
+
+  await waitUntil(async () => {
+    const got = await request('GET', `/api/batch/get?id=${batchId}`, undefined, 'teacher-id5');
+    return !!got.body.batch.essays[0].studentId;
+  });
+  const got = await request('GET', `/api/batch/get?id=${batchId}`, undefined, 'teacher-id5');
+  assert.equal(got.body.batch.essays[0].identity.name, '同学甲');
+  assert.equal(got.body.batch.className, '九六班');
+});
+
 /* ---------- 名单外姓名自动入班绑定 ---------- */
 
 test('批次挂了班级时，名单外姓名自动入班并绑定', async () => {
