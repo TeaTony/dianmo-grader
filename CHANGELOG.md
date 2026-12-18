@@ -8,9 +8,9 @@
 
 ---
 
-## 未发布 — 2026-12-18
+## v3.0.3 — 2026-12-18
 
-**卷面姓名识别进小程序：上传整页原图 + 云托管单独识别一遍**（源码完成待提交；随下次云托管发布与小程序上传生效，版本号发布时补）
+**卷面姓名识别进小程序：上传整页原图 + 云托管单独识别一遍**（提交 85f8896；云托管 11:25 FULL 发布 `dianmo-049`，Flow=100 且探针验证新路由已接管；小程序 `1.0.26` 已上传，总包 181.0 KB，到公众平台设为体验版即用。备注：`dianmo-048` 是 12-16 定时扩缩容配置会话产出的纯配置版本，无代码包）
 
 ### 点墨微信小程序（03_微信小程序）
 
@@ -24,6 +24,7 @@
 - `/api/essay/register` 接收 `idFileId` / `idCloudPath` / `idImageUrl`（旧客户端不带也能登记）；新增 `POST /api/essay/identity`（force 可覆盖手动绑定）；`bindEssay` 手动绑定记 `identity.source = 'manual'`，自动识别不碰；删除批次 / 单篇时原图 fileId 一并返回清理。
 - 识别结果落 `essay.identity / nameCandidates / idScan`，名单核定出姓名自动绑到该生；AI mock 模式返回固定「同学甲 / 24 号」供联调。
 - 新增 `test/identity.test.js` 12 例，全套 57 → 69 例全过。
+- 发布：`dianmo-049` FULL（11:25:53 建版，FlowRatio=100、Replicas=1，模拟器探针 POST `/api/essay/identity` 回「批次不存在」确认新代码接管）；小程序 `1.0.26` CLI 上传成功（总包 181.0 KB）。提交时 Mimosa 门禁按兼容策略放行（scanner_enobufs），随后全仓深扫补跑闭环（217 条均为存量基线）。
 
 ## v3.0.2 — 2026-12-16
 
