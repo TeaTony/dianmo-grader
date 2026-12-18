@@ -251,7 +251,7 @@
           class="student-tag {{item.studentBound ? 'student-on' : ''}}"
           data-id="{{item.id}}"
           catchtap="openBind"
-        >{{item.studentBound ? item.studentText : '点击绑定学生'}}</view>
+        >{{item.studentBound ? item.studentText + (item.autoNamed ? ' · 自动识别' : '') : '点击绑定学生'}}</view>
       </view>
       <view class="score-box">
         <view class="score">{{item.scoreText}}</view>
@@ -284,6 +284,7 @@
             <text class="id-label">卷面认出</text>
             <text class="id-name">{{bindSheet.idName || '没认出姓名'}}</text>
             <text wx:if="{{bindSheet.idSeat}}" class="id-seat">{{bindSheet.idSeat}} 号</text>
+            <text wx:if="{{bindSheet.autoNamed}}" class="pill orange">自动识别</text>
           </view>
           <view wx:if="{{bindSheet.idNote}}" class="id-note">{{bindSheet.idNote}}</view>
           <view wx:if="{{bindSheet.candidates.length}}" class="id-cands">

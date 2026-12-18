@@ -124,7 +124,9 @@ Page({
           ? `${student.name}${student.seatNo ? `（${student.seatNo} 号）` : ''}`
           : '未绑定学生',
         studentBound: !!student,
-        // 卷面认出了名字但还没绑上（没名单 / 名单对不上 / 考号姓名冲突），提醒老师去面板核对
+        // 自动按卷面名字入班绑定的（不是名单核定 / 手动绑定），标注出来提醒老师核一眼
+        autoNamed: !!(student && essay.identity && essay.identity.source === 'ai'),
+        // 卷面认出了名字但还没绑上（批次没挂班级 / force 清空），提醒老师去面板核对
         idUnsure: !student && hasIdRead
       });
     });
@@ -515,6 +517,7 @@ Page({
         scanning: false,
         confirming: false,
         needConfirm: !essay.studentBound && !!identity.name,
+        autoNamed: essay.studentBound && identity.source === 'ai',
         idName: identity.name || '',
         idSeat: identity.seatNo || '',
         idNote: scan.note || '',

@@ -58,6 +58,7 @@ Page({
     dimMaxText: { content: '10', language: '10', structure: '3', handwriting: '2' },
     studentText: '',
     boundStudent: null,
+    boundAuto: false,
     classes: [],
     rosterStudents: [],
     bindSheet: { visible: false, list: [] },
@@ -129,6 +130,8 @@ Page({
       const boundStudent = bound
         ? { id: bound.id, name: bound.name, seatNo: bound.seatNo || '', classId: bound.classId || '' }
         : null;
+      // 自动按卷面名字入班绑定的（非名单核定 / 手动），标注出来提醒老师核一眼
+      const boundAuto = !!(bound && essay.identity && essay.identity.source === 'ai');
       // 绑定弹层名单：批次挂了班就只看这个班，没挂班看全部
       const batchClassId = body.batch.classId || '';
       const rosterStudents = (body.students || [])
@@ -178,6 +181,7 @@ Page({
         dimMaxText: dimMaxTextOf(batchMaxOf(body.batch)),
         studentText,
         boundStudent,
+        boundAuto,
         classes: body.classes || [],
         rosterStudents,
         bindSheet: { visible: false, list: rosterStudents },

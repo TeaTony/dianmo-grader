@@ -46,7 +46,7 @@
       </view>
 
       <view class="score-note">总分为内容、语言、结构、书写四项自动合计。改任一项，总分跟着变；文字也可直接修改，保存后同步到成绩表和学生报告</view>
-      <view wx:if="{{studentText}}" class="student-line" bindtap="studentTap">本篇学生：{{studentText}}（点这里改姓名 / 班级）</view>
+      <view wx:if="{{studentText}}" class="student-line" bindtap="studentTap">本篇学生：{{studentText}}（{{boundAuto ? '自动识别 · ' : ''}}点这里改姓名 / 班级）</view>
       <view wx:else class="student-line student-line-empty" bindtap="studentTap">未绑定学生 · 点这里选名单或确认卷面姓名</view>
     </view>
 

@@ -17,6 +17,7 @@ const {
   nameSimilarity,
   reconcileWithRoster
 } = require('../cloudrun/src/identity');
+const { autoAddRosterStudent } = require('../cloudrun/src/domain');
 
 let server;
 let base;
@@ -376,4 +377,55 @@ test('确认姓名：姓名不合法返回 400', async () => {
   }, 'teacher-id2');
   assert.equal(bad.status, 400);
   assert.match(bad.body.error, /2—4 字/);
+});
+
+/* ---------- 名单外姓名自动入班绑定 ---------- */
+
+test('批次挂了班级时，名单外姓名自动入班并绑定', async () => {
+  const cls = await request('POST', '/api/class/create', { name: '九三班' }, 'teacher-id3');
+  assert.equal(cls.body.ok, true);
+  const classId = cls.body.class.id;
+  const batch = await request('POST', '/api/batch/create', {
+    title: '自动入班批次', classId, points: ['要点一']
+  }, 'teacher-id3');
+  const batchId = batch.body.batch.id;
+  await registerWithId(batchId, 'teacher-id3');
+
+  // 空名单 + 模拟识别「同学甲 / 24」：名单核定不到 → 自动按卷面名字入班并绑定
+  let essay = null;
+  await waitUntil(async () => {
+    const got = await request('GET', `/api/batch/get?id=${batchId}`, undefined, 'teacher-id3');
+    essay = got.body.batch.essays[0];
+    return !!(essay.identity && essay.identity.name);
+  });
+  assert.ok(essay.studentId, '名单外姓名应自动入班绑定');
+  assert.equal(essay.identity.name, '同学甲');
+  assert.equal(essay.identity.source, 'ai');
+  assert.equal(essay.idScan.autoAdded, true);
+  assert.match(essay.idScan.note, /自动/);
+  const roster = (await request('GET', '/api/roster', undefined, 'teacher-id3')).body.roster;
+  const added = roster.students.find((item) => item.name === '同学甲');
+  assert.ok(added);
+  assert.equal(added.classId, classId);
+  assert.equal(added.seatNo, '24', '考号没被占用时应顺手补上');
+});
+
+test('自动入班：同名复用，考号被同班占用时不补', () => {
+  const workspace = {
+    students: [
+      { id: 's1', classId: 'c1', name: '同学甲', seatNo: '' },
+      { id: 's2', classId: 'c1', name: '同学乙', seatNo: '24' }
+    ]
+  };
+  const reused = autoAddRosterStudent(workspace, 'c1', '同学甲', '24');
+  assert.equal(reused.created, false);
+  assert.equal(reused.student.id, 's1');
+  assert.equal(reused.student.seatNo, '', '24 号已被同学乙占用，不补考号');
+
+  const created = autoAddRosterStudent(workspace, 'c1', '同学丙', '24');
+  assert.equal(created.created, true);
+  assert.equal(created.student.seatNo, '', '新建时 24 号被占也不补');
+
+  const withSeat = autoAddRosterStudent(workspace, 'c1', '同学丁', '30');
+  assert.equal(withSeat.student.seatNo, '30', '考号空闲时正常补上');
 });

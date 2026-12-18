@@ -2,7 +2,7 @@
 
 const { uid, cleanText, stringArray, safeFileBase } = require('./util');
 const { gradeEssay, locateAnnotations, shortBatchTitle, essayModelEssay, classAnalysis, readIdentity } = require('./ai');
-const { reconcileWithRoster } = require('./identity');
+const { reconcileWithRoster, digitsOf } = require('./identity');
 const {
   effectiveResult, dimensionTotal, deriveIdentifier, countEnglishWords, isEmptyResult, effectiveModelEssay,
   batchMaxScore, dimensionMaxes, dimensionMaxText
@@ -865,6 +865,34 @@ function digitsMatch(a, b) {
   return !!left && left === right;
 }
 
+/* 名单外姓名的自动入班：本班同名直接复用（绝不建第二条）；
+   没有就建档，卷面认到的考号只在没被同班别人占用时才补上。 */
+function autoAddRosterStudent(workspace, classId, name, seatNo) {
+  const seat = String(seatNo || '').replace(/[^\d]/g, '').slice(0, 8);
+  let student = workspace.students.find((item) => item.classId === classId && item.name === name);
+  let created = false;
+  if (!student) {
+    const seatTaken = !!seat && workspace.students.some((item) =>
+      item.classId === classId && item.seatNo && digitsOf(item.seatNo) === seat
+    );
+    student = {
+      id: uid('s_'),
+      classId,
+      name,
+      seatNo: seatTaken ? '' : seat,
+      createdAt: new Date().toISOString()
+    };
+    workspace.students.push(student);
+    created = true;
+  } else if (!student.seatNo && seat) {
+    const seatTaken = workspace.students.some((item) =>
+      item.id !== student.id && item.classId === classId && item.seatNo && digitsOf(item.seatNo) === seat
+    );
+    if (!seatTaken) student.seatNo = seat;
+  }
+  return { student, created };
+}
+
 /* 读原图 → 认身份 → 名单核定 → 落库绑定。AI 请求在写锁外跑，落库前重新校验。
    body: { batchId, essayId, imageUrl?, force? }
    imageUrl 不传就用登记时存的原图地址（临时链接 1 小时过期，过期后由前端续了再调）。 */
@@ -912,11 +940,22 @@ async function scanEssayIdentity(store, ownerKey, body) {
       throw Object.assign(new Error('识别已完成，但这篇作文或所在批次已被删除，结果未能保存'), { status: 404 });
     }
     const applied = applyIdentityToEssay(currentEssay, merged, read, !!body.force);
-    // 名单核定出姓名就自动绑定；没核定（没名单 / 没认出）不动现有绑定，
-    // force 重认后什么都没认出来时才解开绑定（和桌面版口径一致）
+    // 名单核定出姓名 → 按名单绑定；认出名字但名单外 → 默认按卷面名字入本班名单并绑定
+    // （自动识别口径，界面标注「自动识别」，老师可改绑 / 改名）；批次没挂班级时没法入名单，
+    // 留待绑定面板 / 详情页的「确认姓名」流程（问一次班名）。force 重认什么都没认出来才解绑。
     if (applied && merged.rosterName) {
       const student = rosterStudentOf(fresh, currentBatch, merged);
       currentEssay.studentId = student ? student.id : '';
+    } else if (applied && String(merged.name || '').trim() && currentBatch.classId) {
+      const auto = autoAddRosterStudent(fresh, currentBatch.classId, merged.name, merged.seatNo);
+      currentEssay.studentId = auto.student.id;
+      if (currentEssay.idScan) {
+        currentEssay.idScan.autoAdded = auto.created;
+        currentEssay.idScan.note = [
+          merged.note,
+          `卷面名字不在名单里，已自动按「${merged.name}」加入班级名单并绑定（可修改）`
+        ].filter(Boolean).join('；');
+      }
     } else if (applied && forceScan(body) && !String(merged.name || '').trim()) {
       currentEssay.studentId = '';
     }
@@ -1095,6 +1134,7 @@ module.exports = {
   bindEssay,
   bindBatchByOrder,
   confirmEssayName,
+  autoAddRosterStudent,
   scanEssayIdentity,
   scheduleAutoIdentity,
   exportCsv,
