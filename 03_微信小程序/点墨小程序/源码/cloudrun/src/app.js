@@ -144,11 +144,36 @@ function createHandler(store) {
         if (!imageUrlAllowed(body.imageUrl)) {
           throw Object.assign(new Error('作文图片地址无效'), { status: 400 });
         }
+        if (body.idImageUrl && !imageUrlAllowed(body.idImageUrl)) {
+          throw Object.assign(new Error('原图地址无效'), { status: 400 });
+        }
         const registered = await domain.registerEssay(store, auth.ownerKey, body);
+        // 登记成功就排队认一遍卷面姓名：串行后台跑，不拦上传返回
+        if (!registered.result.duplicate && body.idImageUrl) {
+          domain.scheduleAutoIdentity(store, auth.ownerKey, body.batchId, registered.result.essay.id);
+        }
         return sendJson(res, 200, {
           ok: true,
           essay: registered.result.essay,
           duplicate: registered.result.duplicate
+        });
+      }
+
+      /* 单独识别一篇的姓名 / 班级 / 考号（整页原图 + 班级名单核定），登记时已自动跑过，
+         这里供老师事后重认；force = 以这次识别为准，手动绑定过的也允许改。 */
+      if (url.pathname === '/api/essay/identity' && req.method === 'POST') {
+        if (body.imageUrl && !imageUrlAllowed(body.imageUrl)) {
+          throw Object.assign(new Error('原图地址无效'), { status: 400 });
+        }
+        const scanned = await domain.scanEssayIdentity(store, auth.ownerKey, body);
+        return sendJson(res, 200, {
+          ok: true,
+          essay: scanned.essay,
+          skipped: scanned.skipped,
+          reason: scanned.reason || '',
+          matchedBy: scanned.matchedBy,
+          note: scanned.note,
+          name: scanned.name || ''
         });
       }
 

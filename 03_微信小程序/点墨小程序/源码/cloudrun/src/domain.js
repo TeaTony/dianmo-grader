@@ -1,7 +1,8 @@
 'use strict';
 
 const { uid, cleanText, stringArray, safeFileBase } = require('./util');
-const { gradeEssay, locateAnnotations, shortBatchTitle, essayModelEssay, classAnalysis } = require('./ai');
+const { gradeEssay, locateAnnotations, shortBatchTitle, essayModelEssay, classAnalysis, readIdentity } = require('./ai');
+const { reconcileWithRoster } = require('./identity');
 const {
   effectiveResult, dimensionTotal, deriveIdentifier, countEnglishWords, isEmptyResult, effectiveModelEssay,
   batchMaxScore, dimensionMaxes, dimensionMaxText
@@ -183,7 +184,8 @@ async function deleteBatch(store, ownerKey, batchId) {
     if (batch.gradeJob && batch.gradeJob.state === 'running') {
       throw Object.assign(new Error('本批仍在批改，请等待结束后再删除'), { status: 409 });
     }
-    const fileIds = (batch.essays || []).map((essay) => essay.fileId).filter(Boolean);
+    // 正文图和识别姓名用的原图都在云存储里，一并返回给客户端清理
+    const fileIds = (batch.essays || []).flatMap((essay) => [essay.fileId, essay.idFileId]).filter(Boolean);
     workspace.batches.splice(index, 1);
     return { deleted: true, fileIds };
   });
@@ -206,6 +208,17 @@ async function registerEssay(store, ownerKey, body) {
     if (batch.essays.some((essay) => essay.fileId === fileId)) {
       return { essay: batch.essays.find((essay) => essay.fileId === fileId), duplicate: true };
     }
+    // 整页原图（识别姓名 / 班级 / 考号用）：正文图裁掉了身份栏，认姓名必须有原图。
+    // 旧版客户端不带这几个字段，此时只是没有原图可认，登记流程照常走完。
+    const idFileId = cleanText(body.idFileId, 1000);
+    const idCloudPath = cleanText(body.idCloudPath, 1000) || cloudPathFromFileId(idFileId);
+    const idImageUrl = cleanText(body.idImageUrl, 4000);
+    if (!idFileId !== !idCloudPath) {
+      throw Object.assign(new Error('原图上传信息不完整'), { status: 400 });
+    }
+    if (idFileId && !idFileId.endsWith(`/${idCloudPath}`)) {
+      throw Object.assign(new Error('原图路径与上传凭证不一致'), { status: 400 });
+    }
     const nextNo = batch.essays.reduce((max, essay) => Math.max(max, Number(essay.no) || 0), 0) + 1;
     const essay = {
       id: uid('e_'),
@@ -214,6 +227,9 @@ async function registerEssay(store, ownerKey, body) {
       fileId,
       cloudPath,
       imageUrl: cleanText(body.imageUrl, 4000),
+      idFileId,
+      idCloudPath,
+      idImageUrl,
       fileName: cleanText(body.fileName, 200),
       crop: body.crop && typeof body.crop === 'object' ? body.crop : null,
       status: 'pending',
@@ -224,6 +240,10 @@ async function registerEssay(store, ownerKey, body) {
       annotate: null,
       annotateError: '',
       identifier: { title: '', firstSentence: '' },
+      identity: null,
+      nameCandidates: [],
+      idScan: null,
+      idError: '',
       createdAt: new Date().toISOString()
     };
     batch.essays.push(essay);
@@ -617,12 +637,14 @@ async function deleteEssay(store, ownerKey, body) {
     const index = batch.essays.findIndex((item) => item.id === body.essayId);
     if (index === -1) throw Object.assign(new Error('作文记录不存在'), { status: 404 });
     const [removed] = batch.essays.splice(index, 1);
-    return { deleted: true, fileId: removed.fileId };
+    return { deleted: true, fileId: removed.fileId, idFileId: removed.idFileId || '' };
   });
 }
 
 /* 绑定 / 解绑一篇作文：studentId 为空串表示解绑。
-   学生身份只是元数据，不进入 AI 批改（评分提示词只用题目、要点和编号）。 */
+   学生身份只是元数据，不进入 AI 批改（评分提示词只用题目、要点和编号）。
+   老师手动点的绑定记成 identity.source = 'manual'：之后自动识别不得改，
+   只有老师再点「识别姓名」（force）才会以新识别为准。 */
 async function bindEssay(store, ownerKey, body) {
   return store.mutate(ownerKey, (workspace) => {
     const batch = findBatch(workspace, body.batchId);
@@ -630,10 +652,26 @@ async function bindEssay(store, ownerKey, body) {
     const essay = batch.essays.find((item) => item.id === body.essayId);
     if (!essay) throw Object.assign(new Error('作文记录不存在'), { status: 404 });
     const studentId = cleanText(body.studentId, 80);
-    if (studentId && !workspace.students.some((item) => item.id === studentId)) {
+    const student = studentId
+      ? workspace.students.find((item) => item.id === studentId)
+      : null;
+    if (studentId && !student) {
       throw Object.assign(new Error('学生不存在，请刷新名单后重试'), { status: 400 });
     }
     essay.studentId = studentId;
+    if (student) {
+      const klass = workspace.classes.find((item) => item.id === student.classId);
+      essay.identity = {
+        name: student.name,
+        className: klass ? klass.name : '',
+        seatNo: student.seatNo || '',
+        source: 'manual',
+        updatedAt: new Date().toISOString()
+      };
+    } else {
+      essay.identity = null;
+    }
+    essay.nameCandidates = [];
     return { essay: publicBatch(essay) };
   });
 }
@@ -676,6 +714,148 @@ async function bindBatchByOrder(store, ownerKey, body) {
       studentsWithoutEssay: students.length - usedStudents.size
     };
   });
+}
+
+/* ---------- 卷首身份识别（姓名 / 班级 / 考号） ---------- */
+
+/* 把一次识别 + 名单核定的结果落到作文上，返回是否落了库。
+   cur.source === 'manual'（老师手动绑定过）时不动，除非 force（老师自己点了「识别姓名」）。
+   名单核定的姓名优先：考号是数字，最不容易认错；冲突时也先按考号定，另一种读法留作候选。 */
+function applyIdentityToEssay(essay, merged, read, force) {
+  const cur = essay.identity || {};
+  const has = (v) => !!String(v === undefined || v === null ? '' : v).trim();
+  if (cur.source === 'manual' && !force) return false;
+  const rosterName = merged.matchedBy && has(merged.rosterName) ? merged.rosterName : '';
+  let name;
+  if (force) name = has(rosterName) ? rosterName : (has(read.name) ? read.name : cur.name);
+  else if (has(rosterName)) name = rosterName;
+  else name = has(cur.name) ? cur.name : read.name;
+  const nameOut = String(name || '');
+  const classOut = String((force
+    ? (has(merged.className) ? merged.className : cur.className)
+    : (has(cur.className) ? cur.className : merged.className)) || '');
+  const seatOut = String((force
+    ? (has(merged.seatNo) ? merged.seatNo : cur.seatNo)
+    : (has(cur.seatNo) ? cur.seatNo : merged.seatNo)) || '');
+  let source = cur.source || 'none';
+  if (has(rosterName) && nameOut === rosterName) source = 'roster';
+  else if (!has(cur.name) && has(nameOut)) source = 'ai';
+  essay.identity = {
+    name: nameOut,
+    className: classOut,
+    seatNo: seatOut,
+    source,
+    updatedAt: new Date().toISOString()
+  };
+  essay.nameCandidates = (merged.candidates || []).filter((c) => c.name !== nameOut);
+  essay.idScan = {
+    at: new Date().toISOString(),
+    read: { name: read.name, className: read.className, seatNo: read.seatNo },
+    matchedBy: merged.matchedBy || '',
+    note: merged.note || '',
+    evidence: merged.evidence || ''
+  };
+  essay.idError = '';
+  return true;
+}
+
+/* 按名单核定的姓名 / 考号找到要绑的学生：只在批次挂的班级里找，
+   姓名（名单核定过的写法）优先，考号兜底。找不到返回 ''，不硬绑。 */
+function rosterStudentOf(workspace, batch, merged) {
+  const name = String(merged.rosterName || '').trim();
+  const seat = String(merged.seatNo || '').trim();
+  if (!name && !seat) return null;
+  const inClass = batch.classId
+    ? workspace.students.filter((item) => item.classId === batch.classId)
+    : workspace.students;
+  return inClass.find((item) => (name && item.name === name) || (seat && digitsMatch(item.seatNo, seat))) || null;
+}
+
+function digitsMatch(a, b) {
+  const left = String(a || '').replace(/[^\d]/g, '');
+  const right = String(b || '').replace(/[^\d]/g, '');
+  return !!left && left === right;
+}
+
+/* 读原图 → 认身份 → 名单核定 → 落库绑定。AI 请求在写锁外跑，落库前重新校验。
+   body: { batchId, essayId, imageUrl?, force? }
+   imageUrl 不传就用登记时存的原图地址（临时链接 1 小时过期，过期后由前端续了再调）。 */
+async function scanEssayIdentity(store, ownerKey, body) {
+  const workspace = await store.read(ownerKey);
+  const batch = findBatch(workspace, body.batchId);
+  if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
+  const essay = batch.essays.find((item) => item.id === body.essayId);
+  if (!essay) throw Object.assign(new Error('作文记录不存在'), { status: 404 });
+  if (essay.identity && essay.identity.source === 'manual' && !body.force) {
+    return {
+      essay: publicBatch(essay),
+      skipped: true,
+      reason: 'manual',
+      matchedBy: '',
+      note: '这篇是老师手动绑定的，自动识别不改动；要重新认请在面板里再点一次「识别姓名」'
+    };
+  }
+  const imageUrl = cleanText(body.imageUrl, 4000) || essay.idImageUrl;
+  if (!imageUrl) {
+    throw Object.assign(new Error(
+      '这篇没有可识别的原图（可能是旧版上传或原图没传上）。重新上传作文照片后才能识别姓名'
+    ), { status: 400 });
+  }
+
+  // 本班名单附进请求，辅助模型辨认潦草手写；没有名单就裸认
+  const classId = batch.classId
+    ? batch.classId
+    : (workspace.classes.find((item) => item.name === batch.className) || {}).id || '';
+  const classStudents = classId
+    ? workspace.students.filter((item) => item.classId === classId)
+    : workspace.students;
+  const hasRoster = classStudents.length > 0;
+  const rosterLines = classStudents
+    .slice(0, 200)
+    .map((item) => (item.seatNo ? `${item.seatNo} ${item.name}` : item.name));
+
+  const read = await readIdentity(imageUrl, rosterLines, hasRoster);
+  const merged = reconcileWithRoster(workspace.students, workspace.classes, batch, read);
+
+  const mutation = await store.mutate(ownerKey, (fresh) => {
+    const currentBatch = findBatch(fresh, body.batchId);
+    const currentEssay = currentBatch && currentBatch.essays.find((item) => item.id === body.essayId);
+    if (!currentBatch || !currentEssay) {
+      throw Object.assign(new Error('识别已完成，但这篇作文或所在批次已被删除，结果未能保存'), { status: 404 });
+    }
+    const applied = applyIdentityToEssay(currentEssay, merged, read, !!body.force);
+    // 名单核定出姓名就自动绑定；没核定（没名单 / 没认出）不动现有绑定，
+    // force 重认后什么都没认出来时才解开绑定（和桌面版口径一致）
+    if (applied && merged.rosterName) {
+      const student = rosterStudentOf(fresh, currentBatch, merged);
+      currentEssay.studentId = student ? student.id : '';
+    } else if (applied && forceScan(body) && !String(merged.name || '').trim()) {
+      currentEssay.studentId = '';
+    }
+    return {
+      essay: publicBatch(currentEssay),
+      skipped: false,
+      matchedBy: merged.matchedBy || '',
+      note: merged.note || '',
+      name: String((currentEssay.identity || {}).name || '')
+    };
+  });
+  return mutation.result;
+}
+
+function forceScan(body) {
+  return !!(body && body.force);
+}
+
+/* 登记后的自动识别排队：一个批次里多张图串行请求 AI，避免上传一批 20 张就并发 20 个请求。
+   识别失败（没原图 / AI 出错）静默吞掉：不拦上传，老师点「识别姓名」可以重跑。 */
+let idChain = Promise.resolve();
+
+function scheduleAutoIdentity(store, ownerKey, batchId, essayId) {
+  idChain = idChain
+    .then(() => scanEssayIdentity(store, ownerKey, { batchId, essayId }))
+    .catch(() => {});
+  return idChain;
 }
 
 /* 导出时按作文上的 studentId 查名单；旧数据没绑定就留空列。 */
@@ -826,6 +1006,8 @@ module.exports = {
   deleteEssay,
   bindEssay,
   bindBatchByOrder,
+  scanEssayIdentity,
+  scheduleAutoIdentity,
   exportCsv,
   exportDocx,
   essayModel,

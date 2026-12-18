@@ -9,6 +9,10 @@ const { cleanText, stringArray, sleep } = require('./util');
 const { analyzeLines, boxAt } = require('./lines');
 const { decodeImage, encodeJpeg, renderLineTags, upscale } = require('./image');
 
+const {
+  IDENTITY_PROMPT, IDENTITY_ROSTER_NOTE, buildIdentityUserText, identityReadValid, normalizeIdentityRead
+} = require('./identity');
+
 const COMMENT_EDIT_PROMPT = `你是拥有 15 年苏州高新区初三英语教学及中考阅卷经验的教师。教师会根据一篇作文的批改结果写一句简短评语，请把这句话扩写成可以直接发给学生的完整评语。
 
 【扩写要求】
@@ -323,6 +327,26 @@ async function parseQuestion(imageUrl) {
       cleanText(value.raw)));
   });
   return normalizeQuestion(parsed);
+}
+
+/* 卷首身份识别：与批改分开的单独一趟请求，看的是整页原图（正文图已裁掉身份栏）。
+   有名单时把名单附进请求，辅助模型辨认潦草手写（见 identity.js 的名单参考说明）。 */
+async function readIdentity(imageUrl, rosterLines, hasRoster) {
+  if (config().mock) {
+    await sleep(80);
+    return normalizeIdentityRead({
+      name: '同学甲',
+      className: '',
+      seatNo: '24',
+      candidates: [],
+      evidence: '卷首左上角（模拟识别结果）',
+      found: true
+    });
+  }
+  const image = await fetchImage(imageUrl);
+  const systemPrompt = hasRoster ? `${IDENTITY_PROMPT}\n\n${IDENTITY_ROSTER_NOTE}` : IDENTITY_PROMPT;
+  const parsed = await askJson(systemPrompt, buildIdentityUserText(rosterLines), image, identityReadValid);
+  return normalizeIdentityRead(parsed);
 }
 
 async function editComment(batch, essay, result, draft) {
@@ -1055,6 +1079,7 @@ module.exports = {
   config,
   gradeEssay,
   parseQuestion,
+  readIdentity,
   editComment,
   shortBatchTitle,
   locateAnnotations,

@@ -413,6 +413,67 @@
 
 /* ---------- 绑定弹层 ---------- */
 
+/* 卷面识别结果：嵌在绑定面板顶部，不单独占一个卡片区 */
+.id-scan {
+  padding: 16rpx 24rpx 4rpx;
+}
+
+.id-line {
+  display: flex;
+  align-items: baseline;
+  gap: 12rpx;
+}
+
+.id-label {
+  color: var(--ink-3);
+  font-size: 24rpx;
+  flex-shrink: 0;
+}
+
+.id-name {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.id-seat {
+  color: var(--ink-2);
+  font-size: 24rpx;
+}
+
+.id-note {
+  margin-top: 8rpx;
+  color: var(--orange);
+  font-size: 24rpx;
+}
+
+.id-cands {
+  margin-top: 10rpx;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.id-cand {
+  padding: 4rpx 16rpx;
+  border-radius: 999rpx;
+  background: #f1f5fb;
+  color: var(--ink-2);
+  font-size: 24rpx;
+}
+
+.id-rescan {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  padding: 10rpx 24rpx 0;
+}
+
+.id-rescan-hint {
+  flex: 1;
+}
+
 .bind-list {
   overflow: hidden;
 }

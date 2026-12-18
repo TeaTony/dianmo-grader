@@ -244,6 +244,7 @@
         <view class="essay-line">{{item.identifier.firstSentence || item.aiError || '尚未批改'}}</view>
         <view class="essay-tags">
           <text class="pill {{item.status === 'done' || item.reviewed ? 'ok' : (item.status === 'error' ? 'danger' : '')}}">{{item.statusText}}</text>
+          <text wx:if="{{item.idUnsure}}" class="pill orange">姓名待核对</text>
           <text class="ai-note">AI 初评</text>
         </view>
         <view
@@ -259,7 +260,7 @@
     </view>
 
     <view class="privacy-foot">
-      点墨只把作文正文图发送给 AI。姓名、班级、考号不参与普通批改。
+      批改只用裁去身份栏的正文图；整页原图只用于单独识别姓名、班级、考号，不参与打分。
     </view>
 
     <view class="danger-zone">
@@ -275,10 +276,31 @@
 
   <canvas type="2d" id="cropCanvas" class="crop-canvas"></canvas>
 
-  <view wx:if="{{bindSheet.visible}}" class="sheet-mask" bindtap="closeBind">
-    <view class="sheet" catchtap="stopBubble">
-      <view class="sheet-title">「{{bindSheet.essayNo}} 号」绑定学生</view>
-      <view class="sheet-body bind-list">
+    <view wx:if="{{bindSheet.visible}}" class="sheet-mask" bindtap="closeBind">
+      <view class="sheet" catchtap="stopBubble">
+        <view class="sheet-title">「{{bindSheet.essayNo}} 号」绑定学生</view>
+        <view wx:if="{{bindSheet.idName || bindSheet.candidates.length}}" class="id-scan">
+          <view class="id-line">
+            <text class="id-label">卷面认出</text>
+            <text class="id-name">{{bindSheet.idName || '没认出姓名'}}</text>
+            <text wx:if="{{bindSheet.idSeat}}" class="id-seat">{{bindSheet.idSeat}} 号</text>
+          </view>
+          <view wx:if="{{bindSheet.idNote}}" class="id-note">{{bindSheet.idNote}}</view>
+          <view wx:if="{{bindSheet.candidates.length}}" class="id-cands">
+            <text class="id-label">其它可能</text>
+            <text wx:for="{{bindSheet.candidates}}" wx:key="name" class="id-cand">{{item.name}}</text>
+          </view>
+        </view>
+        <view wx:if="{{bindSheet.hasIdImage}}" class="id-rescan">
+          <button
+            class="export-link"
+            loading="{{bindSheet.scanning}}"
+            disabled="{{bindSheet.scanning}}"
+            bindtap="scanIdentity"
+          >识别姓名</button>
+          <text class="muted small id-rescan-hint">再认一次以这次为准，手动绑过的也会被覆盖</text>
+        </view>
+        <view class="sheet-body bind-list">
         <view wx:if="{{!bindSheet.list.length}}" class="empty">
           这个班还没有名单。去「班级与学生」建名单后再绑定。
         </view>

@@ -1,6 +1,6 @@
 const api = require('../../utils/api');
 const { deleteBatchConfirmed } = require('../../utils/batch-actions');
-const { cropEssayImage } = require('../../utils/image');
+const { prepareEssayImage } = require('../../utils/image');
 const { chooseImages } = require('../../utils/media');
 
 const MAX_ESSAYS = 60;
@@ -41,7 +41,13 @@ Page({
       visible: false,
       essayId: '',
       essayNo: 0,
-      list: []
+      list: [],
+      hasIdImage: false,
+      scanning: false,
+      idName: '',
+      idSeat: '',
+      idNote: '',
+      candidates: []
     },
     stats: {
       hasStats: false,
@@ -105,6 +111,8 @@ Page({
     });
     const essays = (batch.essays || []).map((essay) => {
       const student = studentMap[essay.studentId];
+      const hasIdRead = !!((essay.identity && essay.identity.name) ||
+        (essay.nameCandidates || []).length);
       return Object.assign({}, essay, {
         statusText: statusText(essay),
         scoreText: effectiveResult(essay)
@@ -113,7 +121,9 @@ Page({
         studentText: student
           ? `${student.name}${student.seatNo ? `（${student.seatNo} 号）` : ''}`
           : '未绑定学生',
-        studentBound: !!student
+        studentBound: !!student,
+        // 卷面认出了名字但还没绑上（没名单 / 名单对不上 / 考号姓名冲突），提醒老师去面板核对
+        idUnsure: !student && hasIdRead
       });
     });
     const graded = essays.filter((essay) => essay.status === 'done' || essay.status === 'error').length;
@@ -163,26 +173,41 @@ Page({
     if (!files.length) return;
     this.setData({ uploading: true });
     let done = 0;
+    let noId = 0;
     try {
       for (let index = 0; index < files.length; index += 1) {
         this.setData({ uploadText: `正在上传 ${index + 1} / ${files.length}` });
-        const cropped = await cropEssayImage(this, files[index].tempFilePath);
-        const filePath = cropped.tempFilePath;
-        const uploaded = await api.uploadImage(filePath, 'essay', this.data.id, (progress) => {
+        const prepared = await prepareEssayImage(this, files[index].tempFilePath);
+        const uploaded = await api.uploadImage(prepared.body.tempFilePath, 'essay', this.data.id, (progress) => {
           this.setData({
             uploadText: `正在上传 ${index + 1} / ${files.length} · ${progress.progress}%`
           });
         });
-        const urls = await api.getTempUrls([uploaded.fileId]);
+        // 整页原图：给服务端单独认姓名用。传失败不拦登记，只是这一篇不能自动认
+        let idUpload = null;
+        try {
+          idUpload = await api.uploadImage(prepared.identityPath, 'essay', this.data.id);
+        } catch (_) {
+          idUpload = null;
+        }
+        const urls = await api.getTempUrls([uploaded.fileId, idUpload ? idUpload.fileId : ''].filter(Boolean));
         const imageUrl = urls[uploaded.fileId];
         if (!imageUrl) throw new Error('没有取得作文照片临时地址');
+        const idImageUrl = idUpload ? (urls[idUpload.fileId] || '') : '';
+        if (idUpload && !idImageUrl) {
+          idUpload = null;
+        }
+        if (!idUpload) noId += 1;
         await api.call('/api/essay/register', {
           batchId: this.data.id,
           fileId: uploaded.fileId,
           cloudPath: uploaded.cloudPath,
           imageUrl,
+          idFileId: idUpload ? idUpload.fileId : '',
+          idCloudPath: idUpload ? idUpload.cloudPath : '',
+          idImageUrl,
           fileName: files[index].tempFilePath.split('/').pop() || '',
-          crop: cropped.crop
+          crop: prepared.body.crop
         });
         done += 1;
       }
@@ -193,7 +218,7 @@ Page({
       return;
     }
     this.setData({ picked: [], uploading: false, uploadText: '' });
-    api.toast(`已上传 ${done} 篇`, 'success');
+    api.toast(noId ? `已上传 ${done} 篇，${noId} 篇原图没传上，不能自动认姓名` : `已上传 ${done} 篇`, 'success');
     await this.load();
   },
 
@@ -460,8 +485,13 @@ Page({
 
   openBind(event) {
     const essayId = event.currentTarget.dataset.id;
+    if (!this.fillBindSheet(essayId)) return;
+  },
+
+  /* 绑定面板数据：名单 + 这篇的卷面识别结果（识别后 / 重认后重新填充） */
+  fillBindSheet(essayId) {
     const essay = this.data.essays.find((item) => item.id === essayId);
-    if (!essay) return;
+    if (!essay) return false;
     const classId = this.data.batch && this.data.batch.classId;
     const list = (this.data.students || [])
       .filter((student) => !classId || student.classId === classId)
@@ -471,14 +501,23 @@ Page({
         seatNo: student.seatNo || '',
         bound: essay.studentId === student.id
       }));
+    const identity = essay.identity || {};
+    const scan = essay.idScan || {};
     this.setData({
       bindSheet: {
         visible: true,
         essayId,
         essayNo: essay.no,
-        list
+        list,
+        hasIdImage: !!essay.idFileId,
+        scanning: false,
+        idName: identity.name || '',
+        idSeat: identity.seatNo || '',
+        idNote: scan.note || '',
+        candidates: essay.nameCandidates || []
       }
     });
+    return true;
   },
 
   closeBind() {
@@ -501,6 +540,47 @@ Page({
       await this.load();
     } catch (error) {
       api.toast(error.message || '绑定失败');
+    }
+  },
+
+  /* 重认一次卷面姓名：续一次原图临时链接，服务端单独认一遍并按名单核定。
+     force = 老师主动点的，手动绑定过的也以这次识别为准。 */
+  async scanIdentity() {
+    const sheet = this.data.bindSheet;
+    if (!sheet.essayId || sheet.scanning) return;
+    const essay = this.data.essays.find((item) => item.id === sheet.essayId);
+    if (!essay || !essay.idFileId) {
+      api.toast('这篇没有原图，重新上传后才能识别');
+      return;
+    }
+    this.setData({ 'bindSheet.scanning': true });
+    try {
+      const urlMap = await api.getTempUrls([essay.idFileId]);
+      const imageUrl = urlMap[essay.idFileId];
+      if (!imageUrl) throw new Error('没有取得原图临时地址');
+      const body = await api.call('/api/essay/identity', {
+        batchId: this.data.id,
+        essayId: essay.id,
+        imageUrl,
+        force: true
+      }, 'POST', { timeout: 120000 });
+      await this.load();
+      this.fillBindSheet(essay.id);
+      if (body.skipped) {
+        api.toast(body.note || '这篇是手动绑定的，已保持不变');
+      } else if (body.matchedBy === 'conflict') {
+        api.toast('考号和姓名对不上，请在名单里点一下');
+      } else if (body.matchedBy) {
+        api.toast(`已认出并绑定「${body.name}」`, 'success');
+      } else if (body.name) {
+        api.toast(`认出「${body.name}」，名单里对不上，请手动选一下`);
+      } else {
+        api.toast('卷面上没认出姓名');
+      }
+    } catch (error) {
+      api.toast(error.message || '识别失败');
+    } finally {
+      this.setData({ 'bindSheet.scanning': false });
     }
   },
 

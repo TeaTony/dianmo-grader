@@ -32,6 +32,10 @@ imageUtil.cropEssayImage = async () => ({
   tempFilePath: '/tmp/cropped.jpg',
   crop: { page: 1 }
 });
+imageUtil.prepareEssayImage = async () => ({
+  body: { tempFilePath: '/tmp/cropped.jpg', crop: { page: 1 } },
+  identityPath: '/tmp/identity.jpg'
+});
 
 test('小程序脚本可以加载并注册七个页面', () => {
   require('../miniprogram/app');
@@ -239,6 +243,10 @@ test('上传作文登记时同时回传 cloudPath', async () => {
   assert.ok(register, '应当调用作文登记接口');
   assert.equal(register.data.fileId, fileId);
   assert.equal(register.data.cloudPath, cloudPath);
+  // 整页原图一起上传：服务端单独认姓名要用
+  assert.equal(register.data.idFileId, fileId);
+  assert.equal(register.data.idCloudPath, cloudPath);
+  assert.equal(register.data.idImageUrl, 'https://example.myqcloud.com/upload.jpg');
 });
 
 test('选择照片单次最多 20 张，取消时不再重开相册', async () => {

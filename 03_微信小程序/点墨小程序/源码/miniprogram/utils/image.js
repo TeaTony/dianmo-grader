@@ -109,6 +109,57 @@ async function normalizeImageOrientation(page, filePath) {
 
 async function cropEssayImage(page, filePath) {
   const source = await normalizeImageOrientation(page, filePath);
+  return cropFromBody(page, source);
+}
+
+/* 一次准备两张图：正文裁图（给 AI 批改，已去掉身份栏）+ 转正原图（给服务端单独认姓名）。 */
+async function prepareEssayImage(page, filePath) {
+  const source = await normalizeImageOrientation(page, filePath);
+  const identityPath = await identityImageOf(page, source);
+  const body = await cropFromBody(page, source);
+  return { body, identityPath };
+}
+
+/* 侧拍转正时已经按 2560 上限导出过，直接用；方向本来正确但像素超限时压一档再传。 */
+async function identityImageOf(page, source) {
+  if (source.rotated) return source.tempFilePath;
+  const scale = Math.max(source.width, source.height) / NORMALIZE_MAX_SIDE;
+  if (scale <= 1) return source.tempFilePath;
+  const canvas = await getCanvas(page);
+  const image = canvas.createImage();
+  await new Promise((resolve, reject) => {
+    image.onload = resolve;
+    image.onerror = () => reject(new Error('作文图片加载失败'));
+    image.src = source.tempFilePath;
+  });
+  const width = Math.round(source.width / scale);
+  const height = Math.round(source.height / scale);
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, width, height);
+  context.drawImage(image, 0, 0, width, height);
+  const result = await new Promise((resolve, reject) => {
+    wx.canvasToTempFilePath({
+      canvas,
+      x: 0,
+      y: 0,
+      width,
+      height,
+      destWidth: width,
+      destHeight: height,
+      fileType: 'jpg',
+      quality: 0.92,
+      success: resolve,
+      fail: reject
+    });
+  });
+  if (!result.tempFilePath) throw new Error('原图导出没有生成');
+  return result.tempFilePath;
+}
+
+async function cropFromBody(page, source) {
   const info = { width: source.width, height: source.height };
 
   const canvas = await getCanvas(page);
@@ -285,4 +336,4 @@ function getCanvas(page) {
   });
 }
 
-module.exports = { cropEssayImage, detectEssayBodyRect, orientationFix, normalizedSize, normalizeImageOrientation };
+module.exports = { cropEssayImage, prepareEssayImage, detectEssayBodyRect, orientationFix, normalizedSize, normalizeImageOrientation };
