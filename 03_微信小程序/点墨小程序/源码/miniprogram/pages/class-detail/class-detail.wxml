@@ -54,6 +54,7 @@
       wx:for="{{students}}"
       wx:key="id"
       class="card student-card"
+      hover-class="hv-press"
       data-id="{{item.id}}"
       bindtap="openProfile"
     >

@@ -67,6 +67,7 @@
       wx:for="{{records}}"
       wx:key="essayId"
       class="card record-card"
+      hover-class="hv-press"
       data-batch-id="{{item.batchId}}"
       data-essay-id="{{item.essayId}}"
       bindtap="openRecord"

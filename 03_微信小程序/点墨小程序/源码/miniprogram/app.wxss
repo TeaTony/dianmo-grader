@@ -1,17 +1,43 @@
 page {
-  --blue: #2563eb;
-  --blue-dark: #1d4ed8;
-  --blue-soft: #eff4ff;
-  --orange: #f97316;
-  --orange-soft: #fff4ec;
-  --ink: #0f172a;
-  --ink-2: #475569;
-  --ink-3: #8592a6;
-  --line: #e4e9f2;
+  /* Cursor 风格 · 科技教学向：暖奶油画布 + 近黑墨 + 单一亮橙 + 粉彩 AI 阶段色 */
+  --primary: #f54e00;
+  --primary-dark: #d04200;
+  --primary-ink: #a53a02;
+  --primary-soft: #fff1e8;
+  --primary-border: #ffd2b8;
+
+  /* 旧变量名保留为别名，页面样式里的 var(--blue) 等自动落到新色板 */
+  --blue: var(--primary);
+  --blue-dark: var(--primary-dark);
+  --blue-soft: var(--primary-soft);
+  --orange: var(--primary);
+  --orange-soft: var(--primary-soft);
+
+  --ink: #26251e;
+  --ink-2: #5a5852;
+  --ink-3: #807d72;
+  --line: #e6e5e0;
+  --line-soft: #efeee8;
+  --line-strong: #d6d3ca;
   --surface: #ffffff;
-  --bg: #f5f8fc;
-  --danger: #dc2626;
-  --ok: #059669;
+  --bg: #f7f7f4;
+  --sunken: #fafaf7;
+
+  --danger: #b42318;
+  --danger-soft: #fdeceb;
+  --danger-border: #f4c7c3;
+  --ok: #1f7a4d;
+  --ok-soft: #e3f1e7;
+  --ok-border: #b9dcc6;
+
+  --ai: #51427e;
+  --ai-soft: #e2dcf3;
+  --ai-border: #c9bfe6;
+  --stage-peach: #dfa88f;
+  --stage-mint: #cfe9d8;
+  --stage-blue: #d3e3f5;
+  --stage-gold: #f3e6c4;
+
   background: var(--bg);
   color: var(--ink);
   font-family: "PingFang SC", "Source Han Sans SC", sans-serif;
@@ -30,13 +56,30 @@ picker {
 
 button {
   margin: 0;
-  border-radius: 22rpx;
+  border-radius: 999rpx;
   font-size: 28rpx;
-  font-weight: 650;
+  font-weight: 600;
+  transition: transform 0.12s ease, opacity 0.12s ease, background-color 0.15s ease;
 }
 
 button::after {
   border: 0;
+}
+
+/* ---------- 按压反馈（hover-class 通用） ---------- */
+
+.hv-press {
+  opacity: 0.78;
+  transform: scale(0.98);
+}
+
+.card,
+.student-row,
+.batch-card,
+.essay-card,
+.title-input,
+.tab-item {
+  transition: transform 0.12s ease, opacity 0.12s ease, background-color 0.15s ease;
 }
 
 .page {
@@ -47,9 +90,9 @@ button::after {
 .card {
   background: var(--surface);
   border: 1rpx solid var(--line);
-  border-radius: 28rpx;
+  border-radius: 20rpx;
   padding: 28rpx;
-  box-shadow: 0 14rpx 40rpx -28rpx rgba(15, 23, 42, 0.3);
+  box-shadow: 0 1rpx 2rpx rgba(38, 37, 30, 0.03);
 }
 
 .card + .card {
@@ -85,8 +128,8 @@ button::after {
 .title {
   font-size: 36rpx;
   line-height: 1.35;
-  font-weight: 750;
-  letter-spacing: -0.5rpx;
+  font-weight: 700;
+  letter-spacing: -0.4rpx;
 }
 
 .section-title {
@@ -99,31 +142,31 @@ button::after {
   align-items: center;
   border-radius: 999rpx;
   padding: 7rpx 16rpx;
-  background: var(--blue-soft);
-  color: var(--blue);
+  background: var(--line-soft);
+  color: var(--ink-2);
   font-size: 22rpx;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .pill.orange {
-  background: var(--orange-soft);
-  color: var(--orange);
+  background: var(--primary-soft);
+  color: var(--primary-ink);
 }
 
 .pill.ok {
-  background: #ecfdf5;
+  background: var(--ok-soft);
   color: var(--ok);
 }
 
 .pill.danger {
-  background: #fef2f2;
+  background: var(--danger-soft);
   color: var(--danger);
 }
 
 .btn-primary {
-  background: var(--blue);
+  background: var(--primary);
   color: #fff;
-  border: 1rpx solid var(--blue);
+  border: 1rpx solid var(--primary);
   padding: 22rpx 28rpx;
 }
 
@@ -132,9 +175,9 @@ button::after {
 }
 
 .btn-orange {
-  background: var(--orange);
+  background: var(--primary);
   color: #fff;
-  border: 1rpx solid var(--orange);
+  border: 1rpx solid var(--primary);
   padding: 22rpx 28rpx;
 }
 
@@ -148,7 +191,7 @@ button::after {
 .btn-danger {
   background: #fff;
   color: var(--danger);
-  border: 1rpx solid #fecaca;
+  border: 1rpx solid var(--danger-border);
   padding: 20rpx 26rpx;
 }
 
@@ -160,7 +203,7 @@ button::after {
   display: block;
   margin-bottom: 12rpx;
   font-size: 26rpx;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--ink-2);
 }
 
@@ -170,9 +213,9 @@ button::after {
   width: 100%;
   min-height: 88rpx;
   padding: 20rpx 22rpx;
-  background: #f8fafd;
+  background: var(--sunken);
   border: 1rpx solid var(--line);
-  border-radius: 20rpx;
+  border-radius: 16rpx;
   color: var(--ink);
   font-size: 28rpx;
 }
@@ -203,33 +246,33 @@ button::after {
   height: 14rpx;
   overflow: hidden;
   border-radius: 999rpx;
-  background: #e8eef9;
+  background: var(--line-soft);
 }
 
 .progress-inner {
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--blue), #60a5fa);
+  background: var(--primary);
   transition: width 0.25s ease;
 }
 
 .notice {
   padding: 20rpx 22rpx;
-  border-radius: 20rpx;
-  background: var(--orange-soft);
-  color: #9a4a0d;
+  border-radius: 16rpx;
+  background: var(--primary-soft);
+  color: var(--primary-ink);
   font-size: 24rpx;
   line-height: 1.65;
 }
 
 .ai-note {
   display: inline-flex;
-  padding: 5rpx 12rpx;
-  border-radius: 9rpx;
-  color: #7c3aed;
-  background: #f3e8ff;
+  padding: 5rpx 14rpx;
+  border-radius: 999rpx;
+  color: var(--ai);
+  background: var(--ai-soft);
   font-size: 21rpx;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .safe-bottom {
@@ -241,8 +284,9 @@ button::after {
 .sheet-mask {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.45);
+  background: rgba(38, 37, 30, 0.45);
   z-index: 60;
+  animation: dm-fade-in 0.18s ease-out;
 }
 
 .sheet {
@@ -257,6 +301,17 @@ button::after {
   max-height: 78vh;
   display: flex;
   flex-direction: column;
+  animation: dm-sheet-up 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.sheet::before {
+  content: "";
+  width: 64rpx;
+  height: 8rpx;
+  flex: none;
+  margin: -10rpx auto 18rpx;
+  border-radius: 999rpx;
+  background: var(--line-strong);
 }
 
 .sheet-title {
@@ -282,6 +337,16 @@ button::after {
   flex: 1;
 }
 
+@keyframes dm-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes dm-sheet-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
 .student-row {
   display: flex;
   align-items: center;
@@ -296,7 +361,7 @@ button::after {
 
 .student-name {
   font-size: 30rpx;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .student-seat {
@@ -315,7 +380,7 @@ button::after {
 .tier-chip {
   padding: 5rpx 14rpx;
   border-radius: 999rpx;
-  background: #f1f5f9;
+  background: var(--line-soft);
   color: var(--ink-2);
   font-size: 22rpx;
 }

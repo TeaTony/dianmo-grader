@@ -85,7 +85,7 @@
 
 .mini-btn.danger {
   color: var(--danger);
-  border-color: #fecaca;
+  border-color: var(--danger-border);
 }
 
 .edit-note {
@@ -101,7 +101,7 @@
 .delete-batch-btn {
   background: #fff;
   color: var(--danger);
-  border: 1rpx solid #fecaca;
+  border: 1rpx solid var(--danger-border);
   padding: 20rpx 26rpx;
 }
 

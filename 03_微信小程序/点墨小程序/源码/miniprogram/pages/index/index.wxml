@@ -47,7 +47,7 @@
   </view>
 
   <block wx:else>
-    <view class="card roster-entry" bindtap="goClasses">
+    <view class="card roster-entry" hover-class="hv-press" bindtap="goClasses">
       <view class="grow">
         <view class="roster-title">班级与学生</view>
       </view>
@@ -56,7 +56,7 @@
 
     <view class="section-head">
       <view class="title">批改任务</view>
-      <button class="new-btn" bindtap="createBatch">＋ 新建</button>
+      <button class="new-btn" hover-class="hv-press" bindtap="createBatch">＋ 新建</button>
     </view>
 
     <view wx:if="{{!batches.length}}" class="card empty">
@@ -68,6 +68,7 @@
       wx:for="{{batches}}"
       wx:key="id"
       class="card batch-card"
+      hover-class="hv-press"
       data-id="{{item.id}}"
       bindtap="openBatch"
     >
@@ -78,6 +79,7 @@
       <view class="batch-meta">
         <text
           class="batch-class {{item.className ? '' : 'unset'}}"
+          hover-class="hv-press"
           data-id="{{item.id}}"
           catchtap="pickClass"
         >{{item.className || '未填班级'}}</text>
@@ -101,6 +103,7 @@
         </view>
         <button
           class="batch-delete"
+          hover-class="hv-press"
           data-id="{{item.id}}"
           data-title="{{item.shortTitle || item.title}}"
           loading="{{deletingId === item.id}}"

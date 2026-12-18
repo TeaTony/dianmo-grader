@@ -1,6 +1,6 @@
 .intro-card {
   background:
-    radial-gradient(circle at 92% 8%, rgba(249, 115, 22, 0.16), transparent 34%),
+    radial-gradient(circle at 92% 8%, rgba(245, 78, 0, 0.09), transparent 36%),
     #fff;
 }
 
@@ -13,7 +13,7 @@
   padding: 20rpx;
   background: var(--blue-soft);
   color: var(--blue);
-  border: 1rpx dashed #aecbfa;
+  border: 1rpx dashed var(--primary-border);
   font-size: 26rpx;
 }
 
@@ -32,9 +32,9 @@
   align-items: center;
   min-height: 88rpx;
   padding: 20rpx 22rpx;
-  background: #f8fafd;
+  background: var(--sunken);
   border: 1rpx solid var(--line);
-  border-radius: 20rpx;
+  border-radius: 16rpx;
   color: var(--ink);
   font-size: 28rpx;
 }
@@ -61,8 +61,8 @@
   margin-top: 14rpx;
   padding: 18rpx;
   border: 1rpx solid var(--line);
-  border-radius: 22rpx;
-  background: #f8fafd;
+  border-radius: 16rpx;
+  background: var(--sunken);
 }
 
 .point-card-head {
@@ -97,10 +97,16 @@
 .point-input {
   min-height: 108rpx;
   padding: 16rpx 18rpx;
-  border-color: #dbe4f1;
+  border-color: var(--line);
   background: #fff;
   font-size: 27rpx;
   line-height: 1.6;
+}
+
+/* 原生 button 在 style:v2 下自带 184px 宽，需提高特异性 + !important 才按内容缩 */
+.point-card-head .remove-point {
+  width: auto !important;
+  min-width: 0 !important;
 }
 
 .remove-point {
@@ -108,7 +114,7 @@
   height: 48rpx;
   padding: 0 14rpx;
   flex: none;
-  border-radius: 14rpx;
+  border-radius: 999rpx;
   background: #fff;
   color: var(--ink-3);
   border: 1rpx solid var(--line);
@@ -122,7 +128,7 @@
   padding: 15rpx;
   background: #fff;
   color: var(--blue);
-  border: 1rpx dashed #aecbfa;
+  border: 1rpx dashed var(--primary-border);
   font-size: 24rpx;
 }
 
@@ -131,5 +137,5 @@
 }
 
 .submit-btn {
-  box-shadow: 0 18rpx 40rpx -22rpx rgba(249, 115, 22, 0.9);
+  box-shadow: 0 18rpx 40rpx -24rpx rgba(245, 78, 0, 0.75);
 }

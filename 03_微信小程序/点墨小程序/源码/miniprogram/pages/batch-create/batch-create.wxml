@@ -2,7 +2,7 @@
   <view class="card intro-card">
     <view class="title">先明确这次写什么</view>
     <view class="muted small intro-copy">题目和核心要点决定漏点判定。识别后请一定人工核对。</view>
-    <button class="scan-btn" loading="{{parsing}}" disabled="{{parsing}}" bindtap="chooseQuestionPhoto">
+    <button class="scan-btn" hover-class="hv-press" loading="{{parsing}}" disabled="{{parsing}}" bindtap="chooseQuestionPhoto">
       {{parsing ? '正在识别试卷' : '拍照识别题目与要点'}}
     </button>
   </view>
@@ -77,7 +77,7 @@
           <view class="point-card-head">
             <view class="point-no">{{index + 1}}</view>
             <text class="point-caption">核心要点 {{index + 1}}</text>
-            <button class="remove-point" data-index="{{index}}" bindtap="removePoint">删除</button>
+            <button class="remove-point" hover-class="hv-press" data-index="{{index}}" bindtap="removePoint">删除</button>
           </view>
           <textarea
             class="textarea point-input"
@@ -91,7 +91,7 @@
           />
         </view>
       </view>
-      <button class="add-point" bindtap="addPoint">＋ 再加一条要点</button>
+      <button class="add-point" hover-class="hv-press" bindtap="addPoint">＋ 再加一条要点</button>
     </view>
   </view>
 
@@ -99,7 +99,7 @@
     点墨生成的是 AI 初评，最终成绩由教师确认。
   </view>
 
-  <button class="btn-orange submit-btn" loading="{{submitting}}" disabled="{{submitting}}" bindtap="submit">
+  <button class="btn-orange submit-btn" hover-class="hv-press" loading="{{submitting}}" disabled="{{submitting}}" bindtap="submit">
     创建批次
   </button>
 </view>

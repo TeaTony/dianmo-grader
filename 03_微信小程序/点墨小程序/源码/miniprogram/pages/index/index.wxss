@@ -4,12 +4,12 @@
 
 .hero {
   padding: 34rpx;
-  border-radius: 34rpx;
-  color: #fff;
+  border-radius: 24rpx;
+  color: #f7f7f4;
   background:
-    radial-gradient(circle at 92% 12%, rgba(249, 115, 22, 0.35), transparent 32%),
-    linear-gradient(140deg, #1d4ed8 0%, #2563eb 55%, #3b82f6 100%);
-  box-shadow: 0 24rpx 60rpx -28rpx rgba(37, 99, 235, 0.9);
+    radial-gradient(circle at 92% 8%, rgba(245, 78, 0, 0.38), transparent 36%),
+    linear-gradient(150deg, #26251e 0%, #2e2c24 55%, #3a372c 100%);
+  box-shadow: 0 24rpx 60rpx -32rpx rgba(38, 37, 30, 0.55);
 }
 
 .brand-row {
@@ -33,15 +33,15 @@
 
 .brand-name {
   font-size: 40rpx;
-  font-weight: 800;
-  letter-spacing: 1rpx;
+  font-weight: 600;
+  letter-spacing: 0.5rpx;
   line-height: 1.2;
 }
 
 .ai-note {
-  background: rgba(255, 255, 255, 0.18);
-  color: #fff;
-  border: 1rpx solid rgba(255, 255, 255, 0.25);
+  background: rgba(226, 220, 243, 0.2);
+  color: #e2dcf3;
+  border: 1rpx solid rgba(226, 220, 243, 0.3);
 }
 
 .stats {
@@ -50,7 +50,7 @@
   gap: 12rpx;
   margin-top: 32rpx;
   padding-top: 28rpx;
-  border-top: 1rpx solid rgba(255, 255, 255, 0.2);
+  border-top: 1rpx solid rgba(255, 255, 255, 0.14);
 }
 
 .stat {
@@ -59,12 +59,12 @@
 
 .stat-value {
   font-size: 38rpx;
-  font-weight: 800;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .stat-label {
-  color: rgba(255, 255, 255, 0.68);
+  color: rgba(255, 255, 255, 0.62);
   font-size: 22rpx;
 }
 
@@ -133,10 +133,10 @@
 
 .new-btn {
   padding: 15rpx 26rpx;
-  border: 1rpx solid #c7dbff;
+  border: 1rpx solid var(--primary);
   border-radius: 999rpx;
-  background: var(--blue-soft);
-  color: var(--blue);
+  background: var(--primary);
+  color: #fff;
   font-size: 25rpx;
 }
 
@@ -193,16 +193,16 @@
 /* 班级名可点：已填虚线暗示可改，未填橙色提示补填 */
 .batch-class {
   padding-bottom: 2rpx;
-  border-bottom: 1rpx dashed #b6c4d9;
+  border-bottom: 1rpx dashed var(--line-strong);
 }
 
 .batch-class.unset {
   color: var(--orange);
-  border-bottom-color: rgba(249, 115, 22, 0.55);
+  border-bottom-color: rgba(245, 78, 0, 0.55);
 }
 
 .chevron {
-  color: #b3bfd0;
+  color: #b7b2a6;
   font-size: 48rpx;
   font-weight: 300;
 }
@@ -244,7 +244,7 @@
 }
 
 .pill.plain {
-  background: #f1f5f9;
+  background: var(--line-soft);
   color: var(--ink-2);
 }
 
@@ -257,13 +257,13 @@
   justify-content: center;
   padding: 0 18rpx;
   background: transparent;
-  color: #c24141;
+  color: var(--danger);
   font-size: 24rpx;
   line-height: 1;
 }
 
 .batch-delete[disabled] {
-  color: #d8b7b7;
+  color: #cdbfbc;
   background: transparent;
 }
 

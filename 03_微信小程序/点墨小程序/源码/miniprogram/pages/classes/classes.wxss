@@ -41,7 +41,7 @@
 
 .unbound-card {
   background: var(--orange-soft);
-  color: #9a4a0d;
+  color: var(--primary-ink);
   font-size: 24rpx;
   line-height: 1.6;
 }

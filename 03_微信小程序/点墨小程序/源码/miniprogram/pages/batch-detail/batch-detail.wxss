@@ -1,6 +1,6 @@
 .batch-head {
   background:
-    radial-gradient(circle at 92% 4%, rgba(249, 115, 22, 0.12), transparent 32%),
+    radial-gradient(circle at 92% 4%, rgba(245, 78, 0, 0.08), transparent 34%),
     #fff;
 }
 
@@ -89,7 +89,7 @@
   width: 100%;
   min-height: 88rpx;
   padding: 16rpx 18rpx;
-  border-color: #dbe4f1;
+  border-color: var(--line);
   background: #fff;
   font-size: 27rpx;
   line-height: 1.6;
@@ -102,7 +102,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  border-radius: 14rpx;
+  border-radius: 999rpx;
   background: #fff;
   color: var(--ink-3);
   border: 1rpx solid var(--line);
@@ -115,7 +115,7 @@
   padding: 15rpx;
   background: #fff;
   color: var(--blue);
-  border: 1rpx dashed #aecbfa;
+  border: 1rpx dashed var(--primary-border);
   font-size: 24rpx;
 }
 
@@ -149,8 +149,8 @@
 .points-box {
   margin-top: 24rpx;
   padding: 20rpx 22rpx;
-  border-radius: 20rpx;
-  background: #f8fafd;
+  border-radius: 16rpx;
+  background: var(--sunken);
 }
 
 .points-title {
@@ -292,7 +292,7 @@
 }
 
 .chevron {
-  color: #b3bfd0;
+  color: #b7b2a6;
   font-size: 38rpx;
 }
 
@@ -317,18 +317,18 @@
 .danger-zone {
   margin-top: 42rpx;
   padding: 26rpx;
-  border: 1rpx solid #f0caca;
-  border-radius: 24rpx;
-  background: #fffafa;
+  border: 1rpx solid var(--danger-border);
+  border-radius: 20rpx;
+  background: #fff9f8;
 }
 
 .delete-batch-btn {
   width: 100%;
   margin: 0;
-  border: 1rpx solid #efc3c3;
-  border-radius: 18rpx;
+  border: 1rpx solid var(--danger-border);
+  border-radius: 999rpx;
   background: #fff;
-  color: #b42323;
+  color: var(--danger);
   font-size: 25rpx;
 }
 
@@ -338,7 +338,7 @@
 
 .danger-note {
   margin-top: 14rpx;
-  color: #956060;
+  color: #8f6f6b;
   font-size: 21rpx;
   line-height: 1.6;
   text-align: center;
@@ -398,8 +398,8 @@
   max-width: 100%;
   padding: 7rpx 16rpx;
   border-radius: 999rpx;
-  border: 1rpx dashed #c7d6ee;
-  background: #f8fafd;
+  border: 1rpx dashed var(--line-strong);
+  background: var(--sunken);
   color: var(--ink-3);
   font-size: 22rpx;
 }
@@ -458,7 +458,7 @@
 .id-cand {
   padding: 4rpx 16rpx;
   border-radius: 999rpx;
-  background: #f1f5fb;
+  background: var(--line-soft);
   color: var(--ink-2);
   font-size: 24rpx;
 }
@@ -517,7 +517,7 @@
 .analysis-card { margin-top: 20rpx; }
 .analysis-sec { margin-top: 14rpx; }
 .analysis-label { font-size: 25rpx; font-weight: 700; margin-bottom: 6rpx; }
-.ok-text { color: #059669; }
-.danger-text { color: var(--danger, #dc2626); }
-.analysis-line { font-size: 25rpx; line-height: 1.7; color: var(--ink-2, #334155); }
+.ok-text { color: var(--ok); }
+.danger-text { color: var(--danger); }
+.analysis-line { font-size: 25rpx; line-height: 1.7; color: var(--ink-2); }
 .analysis-foot { margin-top: 14rpx; }

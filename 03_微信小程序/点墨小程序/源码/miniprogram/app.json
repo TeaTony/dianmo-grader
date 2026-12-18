@@ -10,9 +10,9 @@
   ],
   "window": {
     "navigationBarTitleText": "点墨",
-    "navigationBarBackgroundColor": "#2563EB",
+    "navigationBarBackgroundColor": "#26251e",
     "navigationBarTextStyle": "white",
-    "backgroundColor": "#F5F8FC",
+    "backgroundColor": "#f7f7f4",
     "backgroundTextStyle": "dark"
   },
   "style": "v2",

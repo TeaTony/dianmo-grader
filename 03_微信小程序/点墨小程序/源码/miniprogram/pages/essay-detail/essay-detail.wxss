@@ -2,10 +2,9 @@
 
 .score-card {
   padding: 28rpx;
-  border-radius: 28rpx;
-  border: 1rpx solid #dbe7fb;
-  background: linear-gradient(165deg, #f3f8ff 0%, #ffffff 58%);
-  box-shadow: 0 16rpx 44rpx -30rpx rgba(37, 99, 235, 0.4);
+  border-radius: 20rpx;
+  border: 1rpx solid var(--line);
+  background: linear-gradient(165deg, #fff4ec 0%, #ffffff 60%);
 }
 
 .score-main {
@@ -42,12 +41,12 @@
 
 .status-ai {
   background: var(--orange-soft);
-  color: #c2570a;
+  color: var(--primary-ink);
 }
 
 .status-saved {
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 
 .score-input-line {
@@ -78,24 +77,20 @@
   padding: 16rpx 22rpx;
   border-radius: 999rpx;
   background: var(--orange-soft);
-  border: 1rpx solid #fdd8b5;
+  border: 1rpx solid var(--primary-border);
 }
 
 .tier-chip-value {
-  color: #9a3412;
+  color: var(--primary-ink);
   font-size: 25rpx;
   font-weight: 700;
   line-height: 1.3;
 }
 
 .tier-chip-arrow {
-  color: #c2570a;
+  color: var(--primary-dark);
   font-size: 22rpx;
   line-height: 1;
-}
-
-.hv-press {
-  opacity: 0.75;
 }
 
 .dimension-row {
@@ -103,7 +98,7 @@
   grid-template-columns: repeat(4, 1fr);
   margin-top: 24rpx;
   padding-top: 22rpx;
-  border-top: 1rpx solid #e6eefb;
+  border-top: 1rpx solid var(--line);
 }
 
 .dimension {
@@ -114,7 +109,7 @@
 }
 
 .dimension + .dimension {
-  border-left: 1rpx solid #e6eefb;
+  border-left: 1rpx solid var(--line);
 }
 
 .dimension-input {
@@ -217,7 +212,7 @@
   gap: 8rpx;
   padding: 8rpx;
   border-radius: 999rpx;
-  background: #e8eef8;
+  background: var(--line-soft);
 }
 
 .tab-item {
@@ -238,7 +233,7 @@
   background: #fff;
   color: var(--blue);
   font-weight: 700;
-  box-shadow: 0 4rpx 14rpx rgba(37, 99, 235, 0.16);
+  box-shadow: 0 4rpx 14rpx rgba(38, 37, 30, 0.1);
 }
 
 .tab-count {
@@ -249,7 +244,7 @@
   align-items: center;
   justify-content: center;
   border-radius: 999rpx;
-  background: rgba(37, 99, 235, 0.1);
+  background: rgba(245, 78, 0, 0.12);
   color: var(--blue);
   font-size: 20rpx;
   font-weight: 700;
@@ -257,8 +252,8 @@
 }
 
 .tab-count.warn {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .tab-item.active .tab-count {
@@ -287,8 +282,8 @@
 .head-count {
   padding: 4rpx 14rpx;
   border-radius: 999rpx;
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  color: var(--danger);
   font-size: 20rpx;
   font-weight: 700;
   line-height: 1.4;
@@ -308,7 +303,7 @@
   width: 26rpx;
   height: 18rpx;
   border-radius: 5rpx;
-  background: #fff1f2;
+  background: var(--danger-soft);
   border-bottom: 3rpx solid var(--danger);
 }
 
@@ -322,8 +317,8 @@
   margin-top: 18rpx;
   padding: 22rpx;
   border: 1rpx solid var(--line);
-  border-radius: 18rpx;
-  background: #fbfcfe;
+  border-radius: 16rpx;
+  background: #fbfbf9;
   color: var(--ink-2);
   font-family: Georgia, "Times New Roman", serif;
   font-size: 30rpx;
@@ -335,15 +330,15 @@
 .point-editor {
   margin-top: 16rpx;
   padding: 18rpx 20rpx;
-  border-radius: 18rpx;
+  border-radius: 16rpx;
 }
 
 .point-editor.covered {
-  background: #f0fdf4;
+  background: var(--ok-soft);
 }
 
 .point-editor.missed {
-  background: #fff1f2;
+  background: var(--danger-soft);
 }
 
 .point-text {
@@ -399,15 +394,15 @@
 }
 
 .point-chip.on {
-  color: #047857;
-  background: #d1fae5;
-  border-color: #a7f3d0;
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
 }
 
 .point-chip.off {
-  color: #be123c;
-  background: #ffe4e6;
-  border-color: #fecdd3;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
 }
 
 .edit-line {
@@ -441,8 +436,8 @@
 .error-editor {
   margin-top: 16rpx;
   padding: 18rpx;
-  border-radius: 18rpx;
-  background: #f8fafd;
+  border-radius: 16rpx;
+  background: var(--sunken);
 }
 
 .error-editor-head {
@@ -458,16 +453,16 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  border-radius: 12rpx;
-  background: #fee2e2;
+  border-radius: 10rpx;
+  background: var(--danger-soft);
   color: var(--danger);
   font-size: 21rpx;
-  font-weight: 750;
+  font-weight: 700;
 }
 
 .error-wrong-input {
-  background: #fef2f2;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  color: var(--danger);
   font-weight: 650;
   text-decoration: line-through;
 }
@@ -485,8 +480,8 @@
 }
 
 .error-fix-input {
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--ok-soft);
+  color: var(--ok);
   font-weight: 650;
 }
 
@@ -516,10 +511,10 @@
 
 .btn-ai {
   padding: 12rpx 22rpx;
-  border: 1rpx solid #c4b5fd;
+  border: 1rpx solid var(--ai-border);
   border-radius: 999rpx;
-  background: #f3e8ff;
-  color: #7c3aed;
+  background: var(--ai-soft);
+  color: var(--ai);
   font-size: 23rpx;
   line-height: 1.2;
 }
@@ -533,8 +528,8 @@
   margin-top: 12rpx;
   padding: 14rpx 16rpx;
   border-radius: 14rpx;
-  background: #f5f3ff;
-  color: #6d5bb3;
+  background: var(--ai-soft);
+  color: var(--ai);
   font-size: 22rpx;
   line-height: 1.6;
 }
@@ -552,9 +547,9 @@
   margin-top: 28rpx;
   padding: 18rpx;
   border: 1rpx solid var(--line);
-  border-radius: 26rpx;
+  border-radius: 22rpx;
   background: rgba(255, 255, 255, 0.97);
-  box-shadow: 0 20rpx 48rpx -26rpx rgba(15, 23, 42, 0.45);
+  box-shadow: 0 20rpx 48rpx -30rpx rgba(38, 37, 30, 0.4);
 }
 
 .save-button {
@@ -628,7 +623,7 @@
   padding: 14rpx 16rpx;
   border-radius: 14rpx;
   background: var(--orange-soft);
-  color: #8a430d;
+  color: var(--primary-ink);
   font-size: 22rpx;
   line-height: 1.6;
 }
@@ -638,8 +633,8 @@
 }
 
 .anno-banner-error {
-  background: #fee2e2;
-  color: #991b1b;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .anno-banner-adjust {
@@ -650,7 +645,7 @@
 .anno-hint {
   padding: 14rpx 16rpx;
   border-radius: 14rpx;
-  background: #f8fafd;
+  background: var(--sunken);
   color: var(--ink-3);
   font-size: 22rpx;
   line-height: 1.6;
@@ -660,8 +655,8 @@
   position: relative;
   margin-top: 16rpx;
   border: 1rpx solid var(--line);
-  border-radius: 18rpx;
-  background: #f8fafd;
+  border-radius: 16rpx;
+  background: var(--sunken);
   overflow: hidden;
 }
 
@@ -741,8 +736,8 @@
 .anno-chip {
   padding: 10rpx 20rpx;
   border-radius: 999rpx;
-  background: #fee2e2;
-  color: #991b1b;
+  background: var(--danger-soft);
+  color: var(--danger);
   font-size: 22rpx;
   font-weight: 600;
   line-height: 1.4;
@@ -761,7 +756,8 @@
   align-items: center;
   justify-content: center;
   padding: 40rpx 36rpx;
-  background: rgba(15, 23, 42, 0.5);
+  background: rgba(38, 37, 30, 0.5);
+  animation: dm-fade-in 0.16s ease-out;
 }
 
 .popup-card {
@@ -769,9 +765,15 @@
   max-height: 82vh;
   overflow-y: auto;
   padding: 32rpx;
-  border-radius: 28rpx;
+  border-radius: 24rpx;
   background: #fff;
-  box-shadow: 0 30rpx 80rpx -30rpx rgba(15, 23, 42, 0.6);
+  box-shadow: 0 30rpx 80rpx -32rpx rgba(38, 37, 30, 0.55);
+  animation: dm-pop-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes dm-pop-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 .popup-title {
@@ -794,7 +796,7 @@
   margin-top: 8rpx;
   padding: 16rpx 18rpx;
   border-radius: 14rpx;
-  background: #f8fafd;
+  background: var(--sunken);
   color: var(--ink-2);
   font-family: Georgia, "Times New Roman", serif;
   font-size: 28rpx;
@@ -807,16 +809,16 @@
 }
 
 .mark-wrong {
-  color: #b91c1c;
-  background: #fee2e2;
+  color: var(--danger);
+  background: var(--danger-soft);
   border-bottom: 3rpx solid var(--danger);
   text-decoration: line-through;
   font-weight: 700;
 }
 
 .mark-fix {
-  color: #b91c1c;
-  background: #fee2e2;
+  color: var(--danger);
+  background: var(--danger-soft);
   border-bottom: 3rpx solid var(--danger);
   font-weight: 700;
 }
@@ -844,8 +846,8 @@
 .lecture-sec-title {
   font-size: 25rpx;
   font-weight: 700;
-  color: var(--ink-2, #334155);
+  color: var(--ink-2);
   margin-bottom: 8rpx;
 }
-.analysis-line { font-size: 25rpx; line-height: 1.7; color: var(--ink-2, #334155); }
-.phrase-line { color: var(--blue, #2563eb); }
+.analysis-line { font-size: 25rpx; line-height: 1.7; color: var(--ink-2); }
+.phrase-line { color: var(--blue); }

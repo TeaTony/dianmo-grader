@@ -46,8 +46,8 @@
       </view>
 
       <view class="score-note">总分为内容、语言、结构、书写四项自动合计。改任一项，总分跟着变；文字也可直接修改，保存后同步到成绩表和学生报告</view>
-      <view wx:if="{{studentText}}" class="student-line" bindtap="studentTap">本篇学生：{{studentText}}（{{boundAuto ? '自动识别 · ' : ''}}点这里改姓名 / 班级）</view>
-      <view wx:else class="student-line student-line-empty" bindtap="studentTap">未绑定学生 · 点这里选名单或确认卷面姓名</view>
+      <view wx:if="{{studentText}}" class="student-line" hover-class="hv-press" bindtap="studentTap">本篇学生：{{studentText}}（{{boundAuto ? '自动识别 · ' : ''}}点这里改姓名 / 班级）</view>
+      <view wx:else class="student-line student-line-empty" hover-class="hv-press" bindtap="studentTap">未绑定学生 · 点这里选名单或确认卷面姓名</view>
     </view>
 
     <view class="card">
@@ -57,12 +57,14 @@
           <button
             wx:if="{{!adjusting}}"
             class="anno-btn"
+            hover-class="hv-press"
             disabled="{{!imgReady || !form.errors.length}}"
             bindtap="startAdjust"
           >调整</button>
           <button
             wx:if="{{!adjusting}}"
             class="anno-btn anno-btn-main"
+            hover-class="hv-press"
             loading="{{relocating}}"
             disabled="{{relocating || !imgReady || !form.errors.length}}"
             bindtap="relocateAnno"
@@ -70,6 +72,7 @@
           <button
             wx:if="{{adjusting}}"
             class="anno-btn anno-btn-main"
+            hover-class="hv-press"
             loading="{{savingAnno}}"
             disabled="{{savingAnno}}"
             bindtap="finishAdjust"
@@ -77,6 +80,7 @@
           <button
             wx:if="{{adjusting}}"
             class="anno-btn"
+            hover-class="hv-press"
             bindtap="cancelAdjust"
           >取消</button>
         </view>
@@ -140,6 +144,7 @@
           wx:key="i"
           wx:if="{{!item.found}}"
           class="anno-chip"
+          hover-class="hv-press"
           data-index="{{index}}"
           bindtap="onMissingTap"
         >补框：纠错 {{item.i + 1}}</view>
@@ -196,7 +201,7 @@
       <view class="card">
         <view class="row-between comment-head">
           <view class="section-title">学生评语</view>
-          <button class="btn-ai" loading="{{aiEditing}}" disabled="{{aiEditing}}" bindtap="aiEditComment">
+          <button class="btn-ai" hover-class="hv-press" loading="{{aiEditing}}" disabled="{{aiEditing}}" bindtap="aiEditComment">
             {{aiEditing ? '生成中' : 'AI 编辑'}}
           </button>
         </view>
@@ -214,7 +219,7 @@
       <view class="card">
         <view class="row-between comment-head">
           <view class="section-title">适配水平优化范文</view>
-          <button class="btn-ai" loading="{{modelGenerating}}" disabled="{{modelGenerating}}" bindtap="generateModel">
+          <button class="btn-ai" hover-class="hv-press" loading="{{modelGenerating}}" disabled="{{modelGenerating}}" bindtap="generateModel">
             {{modelGenerating ? '生成中' : (form.modelEssay ? '重新生成' : '生成范文')}}
           </button>
         </view>
@@ -373,7 +378,7 @@
     </view>
 
     <view class="save-area">
-      <button class="btn-primary save-button" loading="{{saving}}" disabled="{{saving}}" bindtap="saveReview">
+      <button class="btn-primary save-button" hover-class="hv-press" loading="{{saving}}" disabled="{{saving}}" bindtap="saveReview">
         {{saving ? '正在保存' : '保存全部修改'}}
       </button>
       <view class="save-hint">保存后，成绩表、学生报告和后续记录都会使用这里的修改。</view>
@@ -412,7 +417,7 @@
         </view>
         <view wx:if="{{errorPopup.type}}" class="popup-meta">错误类型：{{errorPopup.type}}</view>
         <view wx:if="{{errorPopup.note}}" class="popup-meta">说明：{{errorPopup.note}}</view>
-        <button class="btn-primary popup-close" bindtap="closeErrorPopup">知道了</button>
+        <button class="btn-primary popup-close" hover-class="hv-press" bindtap="closeErrorPopup">知道了</button>
       </view>
     </view>
   </block>
@@ -434,6 +439,7 @@
             wx:for="{{bindSheet.list}}"
             wx:key="id"
             class="student-row"
+            hover-class="hv-press"
             data-id="{{item.id}}"
             bindtap="pickStudent"
           >
@@ -447,7 +453,7 @@
         </scroll-view>
       </view>
       <view class="sheet-actions">
-        <button class="btn-ghost" bindtap="closeBindSheet">关闭</button>
+        <button class="btn-ghost" hover-class="hv-press" bindtap="closeBindSheet">关闭</button>
       </view>
     </view>
   </view>

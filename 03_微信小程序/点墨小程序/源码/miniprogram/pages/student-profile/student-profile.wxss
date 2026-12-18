@@ -60,7 +60,7 @@
   align-items: center;
   padding: 12rpx 0;
   border-radius: 16rpx;
-  background: #f8fafd;
+  background: var(--sunken);
 }
 
 .dim-label {

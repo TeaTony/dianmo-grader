@@ -4,7 +4,7 @@
       <view class="title">班级与学生</view>
       <view class="muted small">先建班导入名单，批改时就能按学号对应到人</view>
     </view>
-    <button class="new-btn" bindtap="addClass">＋ 新建班级</button>
+    <button class="new-btn" hover-class="hv-press" bindtap="addClass">＋ 新建班级</button>
   </view>
 
   <view wx:if="{{loading}}" class="card empty">正在读取班级</view>
@@ -34,6 +34,7 @@
       wx:for="{{classes}}"
       wx:key="id"
       class="card class-card"
+      hover-class="hv-press"
       data-id="{{item.id}}"
       bindtap="openClass"
     >
