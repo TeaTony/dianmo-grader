@@ -662,6 +662,131 @@ test('保存题目修改后弹窗确认，整批按新题目重批', async () =>
   }
 });
 
+test('绑定面板确认名单外姓名：问班名一次并调 confirm-name', async () => {
+  const originalCall = app.call;
+  const originalModal = global.wx.showModal;
+  const modals = [];
+  const calls = [];
+  app.call = async (route, options) => {
+    calls.push({ route, data: options && options.data });
+    if (route === '/api/essay/confirm-name') {
+      return {
+        ok: true,
+        essay: { id: 'e_1' },
+        student: { id: 's_9', name: '王小华' },
+        createdClass: true,
+        createdStudent: true
+      };
+    }
+    if (route.startsWith('/api/batch/get')) {
+      return {
+        ok: true,
+        batch: { id: 'b_1', title: 'T', points: [], essays: [], gradeJob: { state: 'idle' } },
+        classes: [],
+        students: []
+      };
+    }
+    throw new Error(`未模拟接口：${route}`);
+  };
+  // 第一问班名（批次没挂班级），第二问姓名（预填卷面认出的名字）
+  global.wx.showModal = (options) => {
+    modals.push(options);
+    const answer = modals.length === 1 ? '九三班' : '王小华改';
+    options.success({ confirm: true, content: answer });
+  };
+
+  const page = Object.assign({}, batchDetailPage, {
+    data: {
+      id: 'b_1',
+      batch: { classId: '', className: '' },
+      essays: [{
+        id: 'e_1',
+        no: 1,
+        studentBound: false,
+        studentId: '',
+        identity: { name: '王小华', seatNo: '18' },
+        nameCandidates: [],
+        idFileId: 'cloud://x/1.jpg'
+      }],
+      students: [],
+      picked: [],
+      uploading: false,
+      bindSheet: { visible: false, essayId: '', essayNo: 0, list: [] }
+    },
+    setData(patch) {
+      Object.keys(patch).forEach((key) => {
+        const parts = key.split('.');
+        let target = this.data;
+        for (let index = 0; index < parts.length - 1; index += 1) {
+          target = target[parts[index]];
+        }
+        target[parts[parts.length - 1]] = patch[key];
+      });
+    },
+    async load() {}
+  });
+
+  try {
+    assert.equal(page.fillBindSheet('e_1'), true);
+    assert.equal(page.data.bindSheet.needConfirm, true, '认出名字且未绑定时应提示确认');
+    await page.confirmName();
+  } finally {
+    app.call = originalCall;
+    global.wx.showModal = originalModal;
+  }
+
+  assert.equal(modals.length, 2, '应先问班名再确认姓名');
+  assert.match(modals[0].title, /哪个班/);
+  assert.equal(modals[1].content, '王小华', '姓名弹窗应预填卷面认出的名字');
+  const confirmed = calls.find((item) => item.route === '/api/essay/confirm-name');
+  assert.ok(confirmed, '应当调用确认姓名接口');
+  assert.equal(confirmed.data.name, '王小华改');
+  assert.equal(confirmed.data.className, '九三班');
+  assert.equal(confirmed.data.seatNo, '18');
+});
+
+test('详情页改学生姓名调用 student/update 并刷新', async () => {
+  const originalCall = app.call;
+  const originalSheet = global.wx.showActionSheet;
+  const originalModal = global.wx.showModal;
+  const originalToast = global.wx.showToast;
+  const calls = [];
+  app.call = async (route, options) => {
+    calls.push({ route, data: options && options.data });
+    if (route === '/api/student/update') return { ok: true };
+    throw new Error(`未模拟接口：${route}`);
+  };
+  global.wx.showActionSheet = ({ success }) => success({ tapIndex: 0 });
+  global.wx.showModal = (options) => options.success({ confirm: true, content: '李新名' });
+  global.wx.showToast = () => {};
+
+  const page = Object.assign({}, essayDetailPage, {
+    data: {
+      studentText: '李旧名',
+      boundStudent: { id: 's_1', name: '李旧名', seatNo: '7', classId: 'c_1' },
+      classes: []
+    },
+    setData(patch) {
+      Object.assign(this.data, patch);
+    },
+    async load() {}
+  });
+
+  try {
+    await page.promptStudentName(page.data.boundStudent);
+  } finally {
+    app.call = originalCall;
+    global.wx.showActionSheet = originalSheet;
+    global.wx.showModal = originalModal;
+    global.wx.showToast = originalToast;
+  }
+
+  const updated = calls.find((item) => item.route === '/api/student/update');
+  assert.ok(updated, '应当调用 student/update');
+  assert.equal(updated.data.id, 's_1');
+  assert.equal(updated.data.name, '李新名');
+});
+
 test('WXML 标签成对闭合', () => {
   const pageRoot = path.join(root, 'miniprogram', 'pages');
   // 只遍历页面目录，跳过 .DS_Store、.mimosa 之类工具落下的隐藏物

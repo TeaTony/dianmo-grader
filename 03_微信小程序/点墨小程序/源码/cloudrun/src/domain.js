@@ -716,6 +716,94 @@ async function bindBatchByOrder(store, ownerKey, body) {
   });
 }
 
+/* ---------- 名单外姓名确认：入名单并绑定 ---------- */
+
+/* 老师在绑定面板里确认卷面认出的姓名（可改）：
+   - 名单里已有同名学生 → 直接绑定，绝不建第二条；
+   - 没有 → 加进班级名单。批次已挂班级就进那个班；没挂时按传入班名找 /
+     建新班并挂到批次上（班名前端只问一次，之后走这条路径不再问）。
+   确认后的绑定与手动绑定同口径（identity.source = 'manual'），自动识别不会再改。 */
+async function confirmEssayName(store, ownerKey, body) {
+  const roster = require('./roster');
+  const name = cleanText(body.name, 20);
+  if (!roster.NAME_PATTERN.test(name)) {
+    throw Object.assign(new Error('请填 2—4 字的姓名'), { status: 400 });
+  }
+  return store.mutate(ownerKey, (workspace) => {
+    const batch = findBatch(workspace, body.batchId);
+    if (!batch) throw Object.assign(new Error('批次不存在'), { status: 404 });
+    const essay = batch.essays.find((item) => item.id === body.essayId);
+    if (!essay) throw Object.assign(new Error('作文记录不存在'), { status: 404 });
+
+    // 1. 班级：优先批次已挂的；没挂时按传入班名找，找不到就建新班并挂到批次上
+    let klass = batch.classId
+      ? workspace.classes.find((item) => item.id === batch.classId)
+      : null;
+    const className = cleanText(body.className, 40);
+    let createdClass = false;
+    if (!klass && className) {
+      klass = workspace.classes.find((item) => item.name === className) || null;
+    }
+    if (!klass && className) {
+      if (workspace.classes.length >= roster.MAX_CLASSES) {
+        throw Object.assign(new Error('班级数量已达上限（50 个）'), { status: 409 });
+      }
+      klass = {
+        id: uid('c_'),
+        name: className,
+        createdAt: new Date().toISOString()
+      };
+      workspace.classes.push(klass);
+      createdClass = true;
+    }
+    if (!klass) {
+      throw Object.assign(new Error('这个批次还没挂班级，先填一个班级名，名单按班级归档'), { status: 400 });
+    }
+    if (!batch.classId) {
+      batch.classId = klass.id;
+      batch.className = klass.name;
+    }
+
+    // 2. 学生：同名直接绑，没有就入名单；卷面认到的考号顺手补进空着的学号
+    const seatNo = cleanText(body.seatNo, 32).replace(/[^\d]/g, '').slice(0, 8);
+    let student = workspace.students.find((item) => item.classId === klass.id && item.name === name);
+    let createdStudent = false;
+    if (!student) {
+      if (workspace.students.length >= roster.MAX_STUDENTS) {
+        throw Object.assign(new Error('学生数量已达上限'), { status: 409 });
+      }
+      student = {
+        id: uid('s_'),
+        classId: klass.id,
+        name,
+        seatNo,
+        createdAt: new Date().toISOString()
+      };
+      workspace.students.push(student);
+      createdStudent = true;
+    } else if (!student.seatNo && seatNo) {
+      student.seatNo = seatNo;
+    }
+
+    // 3. 绑定（与手动绑定同口径）
+    essay.studentId = student.id;
+    essay.identity = {
+      name: student.name,
+      className: klass.name,
+      seatNo: student.seatNo || '',
+      source: 'manual',
+      updatedAt: new Date().toISOString()
+    };
+    essay.nameCandidates = [];
+    return {
+      essay: publicBatch(essay),
+      student: { id: student.id, classId: klass.id, name: student.name, seatNo: student.seatNo || '' },
+      createdStudent,
+      createdClass
+    };
+  });
+}
+
 /* ---------- 卷首身份识别（姓名 / 班级 / 考号） ---------- */
 
 /* 把一次识别 + 名单核定的结果落到作文上，返回是否落了库。
@@ -1006,6 +1094,7 @@ module.exports = {
   deleteEssay,
   bindEssay,
   bindBatchByOrder,
+  confirmEssayName,
   scanEssayIdentity,
   scheduleAutoIdentity,
   exportCsv,

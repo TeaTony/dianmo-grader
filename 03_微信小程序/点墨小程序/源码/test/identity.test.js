@@ -275,3 +275,105 @@ test('删除批次时原图 fileId 一并返回清理', async () => {
   assert.equal(removed.status, 200);
   assert.deepEqual(removed.body.fileIds.filter((id) => id.endsWith('_id.jpg')).length, 1);
 });
+
+/* ---------- 接口：确认名单外姓名 → 入名单 → 绑定 ---------- */
+
+async function registerWithId(batchId, openid = 'teacher-id2') {
+  const ticket = await request('POST', '/api/upload/ticket', { kind: 'essay', batchId, ext: 'jpg' }, openid);
+  const registered = await request('POST', '/api/essay/register', {
+    batchId,
+    fileId: `cloud://test-env.bucket/${ticket.body.path}`,
+    imageUrl: 'http://127.0.0.1:9999/body.jpg',
+    idFileId: `cloud://test-env.bucket/${ticket.body.path}_id.jpg`,
+    idCloudPath: `${ticket.body.path}_id.jpg`,
+    idImageUrl: 'http://127.0.0.1:9999/full.jpg'
+  }, openid);
+  assert.equal(registered.status, 200);
+  return registered.body.essay;
+}
+
+test('确认名单外姓名：没挂班级时建班挂批次，学生入名单并绑定', async () => {
+  const batch = await request('POST', '/api/batch/create', {
+    title: '确认姓名批次', points: ['要点一']
+  }, 'teacher-id2');
+  const batchId = batch.body.batch.id;
+  const essay = await registerWithId(batchId);
+
+  // 没名单：自动识别认出名字但不绑定，等老师确认
+  let current = null;
+  await waitUntil(async () => {
+    const got = await request('GET', `/api/batch/get?id=${batchId}`, undefined, 'teacher-id2');
+    current = got.body.batch.essays[0];
+    return !!(current.identity && current.identity.name);
+  });
+  assert.equal(current.studentId, '');
+
+  const confirmed = await request('POST', '/api/essay/confirm-name', {
+    batchId, essayId: essay.id, name: '王小华', seatNo: '18', className: '九三班'
+  }, 'teacher-id2');
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.body.createdClass, true);
+  assert.equal(confirmed.body.createdStudent, true);
+  assert.equal(confirmed.body.essay.identity.source, 'manual');
+  assert.equal(confirmed.body.essay.identity.className, '九三班');
+  assert.ok(confirmed.body.essay.studentId);
+
+  // 班级挂到批次上，之后不再问班名
+  const got = await request('GET', `/api/batch/get?id=${batchId}`, undefined, 'teacher-id2');
+  assert.ok(got.body.batch.classId);
+  assert.equal(got.body.batch.className, '九三班');
+  // 名单里有了王小华
+  const roster = (await request('GET', '/api/roster', undefined, 'teacher-id2')).body.roster;
+  const added = roster.students.find((item) => item.name === '王小华');
+  assert.ok(added);
+  assert.equal(added.seatNo, '18');
+});
+
+test('确认姓名：同名学生只建一条，批次已挂班级时不建新班', async () => {
+  // teacher-id2 只有一个批次（九三班已在上一个用例挂上）
+  const state = await request('GET', '/api/state', undefined, 'teacher-id2');
+  const batch = state.body.batches[0];
+  const roster0 = (await request('GET', '/api/roster', undefined, 'teacher-id2')).body.roster;
+  const klass = roster0.classes.find((item) => item.name === '九三班');
+  assert.ok(klass);
+  const essay = await registerWithId(batch.id);
+
+  // 第二篇确认同名 → 复用王小华，不重复建档；传了别的班名也不建新班（批次已挂班）
+  const confirmed = await request('POST', '/api/essay/confirm-name', {
+    batchId: batch.id, essayId: essay.id, name: '王小华', className: '随便填也不建新班'
+  }, 'teacher-id2');
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.body.createdClass, false);
+  assert.equal(confirmed.body.createdStudent, false);
+  assert.equal(confirmed.body.student.classId, klass.id);
+  const roster = (await request('GET', '/api/roster', undefined, 'teacher-id2')).body.roster;
+  assert.equal(roster.students.filter((item) => item.name === '王小华').length, 1);
+});
+
+test('确认姓名：名单里已有同名学生直接绑，绝不建第二条', async () => {
+  const state = await request('GET', '/api/state', undefined, 'teacher-id2');
+  const batch = state.body.batches[0];
+  const roster0 = (await request('GET', '/api/roster', undefined, 'teacher-id2')).body.roster;
+  const classId = roster0.classes.find((item) => item.name === '九三班').id;
+  await request('POST', '/api/student/create', { classId, name: '李小华', seatNo: '30' }, 'teacher-id2');
+  const essay = await registerWithId(batch.id);
+  const confirmed = await request('POST', '/api/essay/confirm-name', {
+    batchId: batch.id, essayId: essay.id, name: '李小华'
+  }, 'teacher-id2');
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.body.createdStudent, false);
+  assert.equal(confirmed.body.student.seatNo, '30');
+  const roster = (await request('GET', '/api/roster', undefined, 'teacher-id2')).body.roster;
+  assert.equal(roster.students.filter((item) => item.name === '李小华').length, 1);
+});
+
+test('确认姓名：姓名不合法返回 400', async () => {
+  const state = await request('GET', '/api/state', undefined, 'teacher-id2');
+  const batch = state.body.batches[0];
+  const essay = await registerWithId(batch.id);
+  const bad = await request('POST', '/api/essay/confirm-name', {
+    batchId: batch.id, essayId: essay.id, name: 'Tom99'
+  }, 'teacher-id2');
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /2—4 字/);
+});

@@ -192,6 +192,19 @@ function createHandler(store) {
         return sendJson(res, 200, { ok: true, result: ordered.result });
       }
 
+      /* 确认卷面认出的姓名（可改）：名单里有就绑，没有就入名单；
+         批次没挂班级时按传入班名建班并挂到批次上。 */
+      if (url.pathname === '/api/essay/confirm-name' && req.method === 'POST') {
+        const confirmed = await domain.confirmEssayName(store, auth.ownerKey, body);
+        return sendJson(res, 200, {
+          ok: true,
+          essay: confirmed.result.essay,
+          student: confirmed.result.student,
+          createdStudent: confirmed.result.createdStudent,
+          createdClass: confirmed.result.createdClass
+        });
+      }
+
       /* ---------- 班级与学生名单 ---------- */
 
       if (url.pathname === '/api/roster' && req.method === 'GET') {

@@ -121,6 +121,9 @@ Page({
       const studentText = bound
         ? `${bound.name}${bound.seatNo ? `（${bound.seatNo} 号）` : ''}`
         : '';
+      const boundStudent = bound
+        ? { id: bound.id, name: bound.name, seatNo: bound.seatNo || '', classId: bound.classId || '' }
+        : null;
       const reviewed = !!(essay.review && essay.review.confirmed);
       const result = reviewed ? essay.review : essay.ai;
       const dimensions = (result && result.dimensions) || {};
@@ -159,6 +162,8 @@ Page({
         maxScore: batchMaxOf(body.batch),
         dimMaxText: dimMaxTextOf(batchMaxOf(body.batch)),
         studentText,
+        boundStudent,
+        classes: body.classes || [],
         result,
         annotatedHtml: buildAnnotatedEssayHtml(transcription, errors),
         reviewed,
@@ -204,6 +209,75 @@ Page({
       this.ensureAnnoImage(essay);
     } catch (error) {
       this.setData({ loading: false, error: error.message || String(error) });
+    }
+  },
+
+  /* ---------- 改学生的姓名 / 班级 ---------- */
+
+  /* 改的是名单里的学生档案：名单、成绩表、学生报告跟着一起更新，
+     绑定的还是同一个 studentId，其他批次的这篇也同步。 */
+  editStudent() {
+    const student = this.data.boundStudent;
+    if (!student) return;
+    wx.showActionSheet({
+      itemList: ['改姓名', '改班级'],
+      success: (res) => {
+        if (res.tapIndex === 0) this.promptStudentName(student);
+        else if (res.tapIndex === 1) this.pickStudentClass(student);
+      }
+    });
+  },
+
+  async promptStudentName(student) {
+    const name = await promptText('改姓名', student.name, '2—4 字姓名');
+    if (!name || name === student.name) return;
+    try {
+      await api.call('/api/student/update', { id: student.id, name });
+      api.toast('已改名，名单和报告同步更新', 'success');
+      await this.load();
+    } catch (error) {
+      api.toast(error.message || '改名失败');
+    }
+  },
+
+  pickStudentClass(student) {
+    const classes = this.data.classes || [];
+    const names = classes.slice(0, 5).map((item) => item.name);
+    if (!names.length) {
+      this.promptNewClass(student);
+      return;
+    }
+    wx.showActionSheet({
+      itemList: names.concat(['手动输入…']),
+      success: (res) => {
+        if (res.tapIndex < names.length) {
+          this.applyStudentClass(student, classes[res.tapIndex].id);
+        } else {
+          this.promptNewClass(student);
+        }
+      }
+    });
+  },
+
+  async promptNewClass(student) {
+    const name = await promptText('新建班级', '', '如 九二班');
+    if (!name) return;
+    try {
+      const created = await api.call('/api/class/create', { name });
+      await this.applyStudentClass(student, created.class.id);
+    } catch (error) {
+      api.toast(error.message || '建班失败');
+    }
+  },
+
+  async applyStudentClass(student, classId) {
+    if (classId === student.classId) return;
+    try {
+      await api.call('/api/student/update', { id: student.id, classId });
+      api.toast('已换班', 'success');
+      await this.load();
+    } catch (error) {
+      api.toast(error.message || '换班失败');
     }
   },
 
@@ -739,6 +813,20 @@ Page({
     }
   }
 });
+
+/* 可编辑弹窗：返回去掉首尾空白的输入内容，取消或留空返回空串 */
+function promptText(title, content, placeholder) {
+  return new Promise((resolve) => {
+    wx.showModal({
+      title,
+      content: String(content || ''),
+      editable: true,
+      placeholderText: placeholder || '',
+      success: (res) => resolve(res.confirm ? String(res.content || '').trim() : ''),
+      fail: () => resolve('')
+    });
+  });
+}
 
 function lines(value) {
   return String(value || '')

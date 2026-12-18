@@ -290,6 +290,15 @@
             <text class="id-label">其它可能</text>
             <text wx:for="{{bindSheet.candidates}}" wx:key="name" class="id-cand">{{item.name}}</text>
           </view>
+          <view wx:if="{{bindSheet.needConfirm}}" class="id-confirm">
+            <button
+              class="export-link"
+              loading="{{bindSheet.confirming}}"
+              disabled="{{bindSheet.confirming}}"
+              bindtap="confirmName"
+            >确认这个名字并绑定</button>
+            <text class="muted small id-confirm-hint">这个名字不在名单里：确认后自动加进班级名单；名单里有这个人就直接点下面</text>
+          </view>
         </view>
         <view wx:if="{{bindSheet.hasIdImage}}" class="id-rescan">
           <button

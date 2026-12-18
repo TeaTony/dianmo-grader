@@ -44,6 +44,8 @@ Page({
       list: [],
       hasIdImage: false,
       scanning: false,
+      confirming: false,
+      needConfirm: false,
       idName: '',
       idSeat: '',
       idNote: '',
@@ -511,6 +513,8 @@ Page({
         list,
         hasIdImage: !!essay.idFileId,
         scanning: false,
+        confirming: false,
+        needConfirm: !essay.studentBound && !!identity.name,
         idName: identity.name || '',
         idSeat: identity.seatNo || '',
         idNote: scan.note || '',
@@ -518,6 +522,57 @@ Page({
       }
     });
     return true;
+  },
+
+  /* 名单外姓名确认：预填卷面认出的名字（可改）；
+     批次没挂班级时先问一次班名，之后这条路径不再问（服务端会把班挂到批次上）。 */
+  async confirmName() {
+    const sheet = this.data.bindSheet;
+    if (!sheet.essayId || sheet.confirming) return;
+    const essay = this.data.essays.find((item) => item.id === sheet.essayId);
+    if (!essay) return;
+    this.setData({ 'bindSheet.confirming': true });
+    try {
+      let className = '';
+      if (!(this.data.batch && this.data.batch.classId)) {
+        className = this.pickedClassName || '';
+        if (!className) {
+          className = await promptText(
+            '这些作文归到哪个班？',
+            this.data.batch.className || '',
+            '如 九二班'
+          );
+          if (!className) return;
+          this.pickedClassName = className;
+        }
+        className = this.pickedClassName;
+      }
+      const name = await promptText(
+        '确认卷面姓名',
+        (essay.identity && essay.identity.name) || '',
+        '2—4 字姓名'
+      );
+      if (!name) return;
+      const body = await api.call('/api/essay/confirm-name', {
+        batchId: this.data.id,
+        essayId: essay.id,
+        name,
+        seatNo: (essay.identity && essay.identity.seatNo) || '',
+        className: this.pickedClassName || ''
+      });
+      await this.load();
+      this.fillBindSheet(essay.id);
+      api.toast(
+        body.createdClass
+          ? `已建班并绑定「${body.student.name}」`
+          : (body.createdStudent ? `已加入名单并绑定「${body.student.name}」` : `已绑定「${body.student.name}」`),
+        'success'
+      );
+    } catch (error) {
+      api.toast(error.message || '确认失败');
+    } finally {
+      this.setData({ 'bindSheet.confirming': false });
+    }
   },
 
   closeBind() {
@@ -867,4 +922,18 @@ function statusText(essay) {
 
 function safeFileName(name) {
   return String(name || '点墨成绩表.csv').replace(/[\\/:*?"<>|]/g, '_');
+}
+
+/* 可编辑弹窗：返回去掉首尾空白的输入内容，取消或留空返回空串 */
+function promptText(title, content, placeholder) {
+  return new Promise((resolve) => {
+    wx.showModal({
+      title,
+      content: String(content || ''),
+      editable: true,
+      placeholderText: placeholder || '',
+      success: (res) => resolve(res.confirm ? String(res.content || '').trim() : ''),
+      fail: () => resolve('')
+    });
+  });
 }

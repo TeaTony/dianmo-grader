@@ -285,6 +285,9 @@ function importStudents(store, ownerKey, body) {
 }
 
 module.exports = {
+  NAME_PATTERN,
+  MAX_CLASSES,
+  MAX_STUDENTS,
   listRoster,
   createClass,
   updateClass,
