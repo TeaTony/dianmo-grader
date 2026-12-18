@@ -38,10 +38,19 @@ page {
   --stage-blue: #d3e3f5;
   --stage-gold: #f3e6c4;
 
+  /* 字号六档 + 分数专用档 */
+  --fs-xs: 20rpx;
+  --fs-sm: 24rpx;
+  --fs-md: 28rpx;
+  --fs-lg: 32rpx;
+  --fs-xl: 40rpx;
+  --fs-2xl: 48rpx;
+  --fs-score: 76rpx;
+
   background: var(--bg);
   color: var(--ink);
   font-family: "PingFang SC", "Source Han Sans SC", sans-serif;
-  font-size: 28rpx;
+  font-size: var(--fs-md);
   line-height: 1.65;
 }
 
@@ -57,7 +66,7 @@ picker {
 button {
   margin: 0;
   border-radius: 999rpx;
-  font-size: 28rpx;
+  font-size: var(--fs-md);
   font-weight: 600;
   transition: transform 0.12s ease, opacity 0.12s ease, background-color 0.15s ease;
 }
@@ -122,18 +131,18 @@ button::after {
 }
 
 .small {
-  font-size: 24rpx;
+  font-size: var(--fs-sm);
 }
 
 .title {
-  font-size: 36rpx;
+  font-size: var(--fs-xl);
   line-height: 1.35;
   font-weight: 700;
   letter-spacing: -0.4rpx;
 }
 
 .section-title {
-  font-size: 30rpx;
+  font-size: var(--fs-lg);
   font-weight: 700;
 }
 
@@ -144,7 +153,7 @@ button::after {
   padding: 7rpx 16rpx;
   background: var(--line-soft);
   color: var(--ink-2);
-  font-size: 22rpx;
+  font-size: var(--fs-sm);
   font-weight: 600;
 }
 
@@ -202,7 +211,7 @@ button::after {
 .label {
   display: block;
   margin-bottom: 12rpx;
-  font-size: 26rpx;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--ink-2);
 }
@@ -217,7 +226,7 @@ button::after {
   border: 1rpx solid var(--line);
   border-radius: 16rpx;
   color: var(--ink);
-  font-size: 28rpx;
+  font-size: var(--fs-md);
 }
 
 .textarea {
@@ -261,7 +270,7 @@ button::after {
   border-radius: 16rpx;
   background: var(--primary-soft);
   color: var(--primary-ink);
-  font-size: 24rpx;
+  font-size: var(--fs-sm);
   line-height: 1.65;
 }
 
@@ -271,7 +280,7 @@ button::after {
   border-radius: 999rpx;
   color: var(--ai);
   background: var(--ai-soft);
-  font-size: 21rpx;
+  font-size: var(--fs-xs);
   font-weight: 600;
 }
 
@@ -315,7 +324,7 @@ button::after {
 }
 
 .sheet-title {
-  font-size: 32rpx;
+  font-size: var(--fs-lg);
   font-weight: 700;
   margin-bottom: 20rpx;
 }
@@ -360,12 +369,12 @@ button::after {
 }
 
 .student-name {
-  font-size: 30rpx;
+  font-size: var(--fs-lg);
   font-weight: 600;
 }
 
 .student-seat {
-  font-size: 24rpx;
+  font-size: var(--fs-sm);
   color: var(--ink-3);
 }
 
@@ -382,5 +391,61 @@ button::after {
   border-radius: 999rpx;
   background: var(--line-soft);
   color: var(--ink-2);
-  font-size: 22rpx;
+  font-size: var(--fs-sm);
+}
+
+/* 统一图标：CSS 箭头（替换各处 › 字符，大小/字重不再跑偏） */
+.chevron {
+  display: inline-block;
+  width: 16rpx;
+  height: 16rpx;
+  flex: none;
+  border-right: 3rpx solid currentColor;
+  border-bottom: 3rpx solid currentColor;
+  transform: rotate(-45deg);
+  color: #b7b2a6;
+  font-size: 0;
+  line-height: 1;
+  margin-right: 10rpx;
+}
+
+/* 骨架屏（列表 / 详情加载态） */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12rpx;
+  background: var(--line-soft);
+}
+
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.7), transparent);
+  animation: dm-shimmer 1.2s infinite;
+}
+
+@keyframes dm-shimmer {
+  100% { transform: translateX(100%); }
+}
+
+.sk-line {
+  height: 28rpx;
+  margin-top: 16rpx;
+}
+
+.sk-line.short { width: 42%; }
+.sk-line.mid { width: 68%; }
+.sk-title { height: 38rpx; width: 72%; margin-top: 0; }
+.sk-bar { height: 14rpx; margin-top: 24rpx; border-radius: 999rpx; }
+.sk-row { display: flex; align-items: center; gap: 16rpx; }
+.sk-avatar { width: 56rpx; height: 56rpx; border-radius: 16rpx; flex: none; }
+.skeleton-card { padding: 28rpx; }
+
+.skeleton-copy {
+  margin-top: 20rpx;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  text-align: center;
 }

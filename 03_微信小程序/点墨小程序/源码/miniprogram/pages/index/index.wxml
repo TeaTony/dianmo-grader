@@ -38,6 +38,11 @@
     <view class="progress loading-progress">
       <view class="progress-inner" style="width: {{waitProgress}}%"></view>
     </view>
+    <view class="sk-card">
+      <view class="skeleton sk-title"></view>
+      <view class="skeleton sk-line mid"></view>
+      <view class="skeleton sk-bar"></view>
+    </view>
   </view>
 
   <view wx:elif="{{error}}" class="card">
@@ -62,6 +67,7 @@
     <view wx:if="{{!batches.length}}" class="card empty">
       <view class="empty-icon">墨</view>
       <view class="empty-title">还没有批改批次</view>
+      <view class="small">点右上「＋ 新建」，填好题目和要点，上传作文照片就能开批</view>
     </view>
 
     <view

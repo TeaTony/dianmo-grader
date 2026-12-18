@@ -3,7 +3,7 @@
 }
 
 .student-big {
-  font-size: 42rpx;
+  font-size: var(--fs-xl);
   font-weight: 800;
 }
 
@@ -16,17 +16,18 @@
   color: var(--ink);
   border: 1rpx solid var(--line);
   padding: 14rpx 22rpx;
-  font-size: 24rpx;
+  font-size: var(--fs-sm);
   width: auto !important;
   min-width: 0 !important;
   flex: none;
 }
 
 .avg-value {
-  font-size: 72rpx;
-  font-weight: 800;
+  font-size: var(--fs-score);
+  font-weight: 600;
   color: var(--blue);
   line-height: 1.1;
+  font-variant-numeric: tabular-nums;
 }
 
 .stat-grid {
@@ -40,7 +41,7 @@
 }
 
 .stat-num {
-  font-size: 30rpx;
+  font-size: var(--fs-lg);
   font-weight: 750;
 }
 
@@ -64,12 +65,12 @@
 }
 
 .dim-label {
-  font-size: 22rpx;
+  font-size: var(--fs-sm);
   color: var(--ink-3);
 }
 
 .dim-value {
-  font-size: 30rpx;
+  font-size: var(--fs-lg);
   font-weight: 750;
   margin-top: 4rpx;
 }
@@ -93,7 +94,7 @@
 }
 
 .record-title {
-  font-size: 30rpx;
+  font-size: var(--fs-lg);
   font-weight: 650;
 }
 
@@ -102,10 +103,11 @@
 }
 
 .record-score {
-  font-size: 44rpx;
-  font-weight: 800;
+  font-size: var(--fs-2xl);
+  font-weight: 600;
   color: var(--blue);
   flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .error-text {
@@ -118,7 +120,7 @@
 }
 
 .empty-title {
-  font-size: 30rpx;
+  font-size: var(--fs-lg);
   font-weight: 700;
   margin-bottom: 10rpx;
 }

@@ -11,7 +11,7 @@
   color: var(--ink);
   border: 1rpx solid var(--line);
   padding: 14rpx 22rpx;
-  font-size: 24rpx;
+  font-size: var(--fs-sm);
   width: auto !important;
   min-width: 0 !important;
   flex: none;
@@ -50,7 +50,7 @@
   border-radius: 14rpx;
   background: var(--blue-soft);
   color: var(--blue);
-  font-size: 26rpx;
+  font-size: var(--fs-md);
   font-weight: 750;
   flex-shrink: 0;
 }
@@ -76,7 +76,7 @@
   color: var(--ink);
   border: 1rpx solid var(--line);
   padding: 10rpx 24rpx;
-  font-size: 24rpx;
+  font-size: var(--fs-sm);
   line-height: 1.5;
   width: auto !important;
   min-width: 0 !important;
@@ -107,7 +107,7 @@
 
 .danger-note {
   margin-top: 12rpx;
-  font-size: 22rpx;
+  font-size: var(--fs-sm);
   color: var(--ink-3);
 }
 
@@ -121,7 +121,7 @@
 }
 
 .empty-title {
-  font-size: 30rpx;
+  font-size: var(--fs-lg);
   font-weight: 700;
   margin-bottom: 10rpx;
 }

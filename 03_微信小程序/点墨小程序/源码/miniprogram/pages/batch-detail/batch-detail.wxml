@@ -1,5 +1,11 @@
 <view class="page">
-  <view wx:if="{{loading}}" class="card empty">正在读取批次</view>
+  <view wx:if="{{loading}}" class="card skeleton-card">
+    <view class="skeleton sk-title"></view>
+    <view class="skeleton sk-line mid"></view>
+    <view class="skeleton sk-line short"></view>
+    <view class="skeleton sk-bar"></view>
+    <view class="skeleton-copy">正在读取批次</view>
+  </view>
   <view wx:elif="{{error}}" class="card">
     <view class="section-title">读取失败</view>
     <view class="muted error-text">{{error}}</view>
