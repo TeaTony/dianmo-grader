@@ -46,7 +46,8 @@
       </view>
 
       <view class="score-note">总分为内容、语言、结构、书写四项自动合计。改任一项，总分跟着变；文字也可直接修改，保存后同步到成绩表和学生报告</view>
-      <view wx:if="{{studentText}}" class="student-line" bindtap="editStudent">本篇学生：{{studentText}}（点这里改姓名 / 班级）</view>
+      <view wx:if="{{studentText}}" class="student-line" bindtap="studentTap">本篇学生：{{studentText}}（点这里改姓名 / 班级）</view>
+      <view wx:else class="student-line student-line-empty" bindtap="studentTap">未绑定学生 · 点这里选名单或确认卷面姓名</view>
     </view>
 
     <view class="card">
@@ -419,5 +420,35 @@
   <view wx:else class="card empty">
     <view class="empty-title">这篇还没有批改结果</view>
     <view class="small">返回批次页，点击“开始 AI 批改”。</view>
+  </view>
+
+  <view wx:if="{{bindSheet.visible}}" class="sheet-mask" bindtap="closeBindSheet">
+    <view class="sheet" catchtap="stopBubble">
+      <view class="sheet-title">绑定学生</view>
+      <view class="sheet-body">
+        <view wx:if="{{!bindSheet.list.length}}" class="bind-empty">
+          这个班还没有名单。去「班级与学生」建名单，或点学生行「确认卷面姓名」直接加入。
+        </view>
+        <scroll-view scroll-y class="bind-scroll">
+          <view
+            wx:for="{{bindSheet.list}}"
+            wx:key="id"
+            class="student-row"
+            data-id="{{item.id}}"
+            bindtap="pickStudent"
+          >
+            <view class="seat-no">{{item.seatNo || '—'}}</view>
+            <view class="grow student-name">{{item.name}}</view>
+            <text wx:if="{{item.bound}}" class="pill ok">本篇</text>
+          </view>
+          <view class="student-row unbind-row" data-id="" bindtap="pickStudent">
+            <view class="grow unbind-text">取消绑定这篇</view>
+          </view>
+        </scroll-view>
+      </view>
+      <view class="sheet-actions">
+        <button class="btn-ghost" bindtap="closeBindSheet">关闭</button>
+      </view>
+    </view>
   </view>
 </view>

@@ -787,6 +787,55 @@ test('详情页改学生姓名调用 student/update 并刷新', async () => {
   assert.equal(updated.data.name, '李新名');
 });
 
+test('详情页未绑定时学生行给确认卷面姓名入口并调 confirm-name', async () => {
+  const originalCall = app.call;
+  const originalSheet = global.wx.showActionSheet;
+  const originalModal = global.wx.showModal;
+  const originalToast = global.wx.showToast;
+  const calls = [];
+  app.call = async (route, options) => {
+    calls.push({ route, data: options && options.data });
+    if (route === '/api/essay/confirm-name') {
+      return { ok: true, essay: { id: 'e_1' }, student: { id: 's_9', name: '王小华' }, createdStudent: true };
+    }
+    throw new Error(`未模拟接口：${route}`);
+  };
+  // 弹层第一项 = 确认卷面认出的「王小华」；批次已挂班级，只问姓名不问班
+  global.wx.showActionSheet = ({ success }) => success({ tapIndex: 0 });
+  global.wx.showModal = (options) => options.success({ confirm: true, content: '王小华改' });
+  global.wx.showToast = () => {};
+
+  const page = Object.assign({}, essayDetailPage, {
+    data: {
+      batchId: 'b_1',
+      essayId: 'e_1',
+      batch: { classId: 'c_1', className: '九二班' },
+      essay: { id: 'e_1', identity: { name: '王小华', seatNo: '18' } },
+      boundStudent: null,
+      confirming: false
+    },
+    setData(patch) {
+      Object.assign(this.data, patch);
+    },
+    async load() {}
+  });
+
+  try {
+    await page.unboundSheet();
+  } finally {
+    app.call = originalCall;
+    global.wx.showActionSheet = originalSheet;
+    global.wx.showModal = originalModal;
+    global.wx.showToast = originalToast;
+  }
+
+  const confirmed = calls.find((item) => item.route === '/api/essay/confirm-name');
+  assert.ok(confirmed, '应当调用确认姓名接口');
+  assert.equal(confirmed.data.name, '王小华改');
+  assert.equal(confirmed.data.seatNo, '18');
+  assert.equal(confirmed.data.className, '', '批次已挂班级时不传班名');
+});
+
 test('WXML 标签成对闭合', () => {
   const pageRoot = path.join(root, 'miniprogram', 'pages');
   // 只遍历页面目录，跳过 .DS_Store、.mimosa 之类工具落下的隐藏物

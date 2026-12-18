@@ -149,6 +149,58 @@
   font-weight: 650;
 }
 
+.student-line-empty {
+  color: var(--orange);
+}
+
+/* ===== 绑定学生弹层（名单行样式与批次页同款） ===== */
+
+.bind-scroll {
+  max-height: 52vh;
+}
+
+.bind-empty {
+  padding: 20rpx 8rpx;
+  color: var(--ink-3);
+  font-size: 24rpx;
+}
+
+.student-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 16rpx 8rpx;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.seat-no {
+  width: 64rpx;
+  text-align: center;
+  padding: 6rpx 0;
+  border-radius: 12rpx;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 24rpx;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.student-name {
+  font-size: 28rpx;
+  color: var(--ink);
+}
+
+.unbind-row {
+  justify-content: center;
+  border-bottom: 0;
+}
+
+.unbind-text {
+  text-align: center;
+  color: var(--danger);
+  font-size: 26rpx;
+}
+
 /* ===== 吸顶标签栏 ===== */
 
 .tab-sticky {

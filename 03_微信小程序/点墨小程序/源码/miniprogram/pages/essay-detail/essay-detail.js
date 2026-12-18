@@ -57,6 +57,11 @@ Page({
     maxScore: 25,
     dimMaxText: { content: '10', language: '10', structure: '3', handwriting: '2' },
     studentText: '',
+    boundStudent: null,
+    classes: [],
+    rosterStudents: [],
+    bindSheet: { visible: false, list: [] },
+    confirming: false,
     result: null,
     annotatedHtml: '',
     reviewed: false,
@@ -124,6 +129,16 @@ Page({
       const boundStudent = bound
         ? { id: bound.id, name: bound.name, seatNo: bound.seatNo || '', classId: bound.classId || '' }
         : null;
+      // 绑定弹层名单：批次挂了班就只看这个班，没挂班看全部
+      const batchClassId = body.batch.classId || '';
+      const rosterStudents = (body.students || [])
+        .filter((item) => !batchClassId || item.classId === batchClassId)
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          seatNo: item.seatNo || '',
+          bound: item.id === essay.studentId
+        }));
       const reviewed = !!(essay.review && essay.review.confirmed);
       const result = reviewed ? essay.review : essay.ai;
       const dimensions = (result && result.dimensions) || {};
@@ -164,6 +179,8 @@ Page({
         studentText,
         boundStudent,
         classes: body.classes || [],
+        rosterStudents,
+        bindSheet: { visible: false, list: rosterStudents },
         result,
         annotatedHtml: buildAnnotatedEssayHtml(transcription, errors),
         reviewed,
@@ -213,6 +230,91 @@ Page({
   },
 
   /* ---------- 改学生的姓名 / 班级 ---------- */
+
+  /* 学生行常显入口：已绑定 → 改姓名 / 班级；
+     未绑定 → 确认卷面认出的姓名（可改，名单外自动入名单）或从名单里选。 */
+  studentTap() {
+    if (this.data.boundStudent) this.editStudent();
+    else this.unboundSheet();
+  },
+
+  unboundSheet() {
+    const essay = this.data.essay || {};
+    const items = [];
+    const actions = [];
+    if (essay.identity && essay.identity.name) {
+      items.push(`确认卷面认出的「${essay.identity.name}」`);
+      actions.push('confirm');
+    }
+    items.push('从名单里选一个学生');
+    actions.push('pick');
+    wx.showActionSheet({
+      itemList: items,
+      success: (res) => {
+        if (actions[res.tapIndex] === 'confirm') this.confirmNameFlow();
+        else this.openBindSheet();
+      }
+    });
+  },
+
+  /* 与批次页绑定面板同口径：预填识别名可改；批次没挂班级时先问一次班名。 */
+  async confirmNameFlow() {
+    if (this.data.confirming) return;
+    this.setData({ confirming: true });
+    try {
+      if (!(this.data.batch && this.data.batch.classId)) {
+        const className = this.pickedClassName
+          || await promptText('这些作文归到哪个班？', this.data.batch.className || '', '如 九二班');
+        if (!className) return;
+        this.pickedClassName = className;
+      }
+      const name = await promptText(
+        '确认卷面姓名',
+        (this.data.essay && this.data.essay.identity && this.data.essay.identity.name) || '',
+        '2—4 字姓名'
+      );
+      if (!name) return;
+      const body = await api.call('/api/essay/confirm-name', {
+        batchId: this.data.batchId,
+        essayId: this.data.essayId,
+        name,
+        seatNo: (this.data.essay && this.data.essay.identity && this.data.essay.identity.seatNo) || '',
+        className: this.pickedClassName || ''
+      });
+      api.toast(body.createdStudent ? `已加入名单并绑定「${body.student.name}」` : `已绑定「${body.student.name}」`, 'success');
+      await this.load();
+    } catch (error) {
+      api.toast(error.message || '确认失败');
+    } finally {
+      this.setData({ confirming: false });
+    }
+  },
+
+  openBindSheet() {
+    this.setData({ bindSheet: { visible: true, list: this.data.rosterStudents } });
+  },
+
+  closeBindSheet() {
+    this.setData({ 'bindSheet.visible': false });
+  },
+
+  stopBubble() {},
+
+  async pickStudent(event) {
+    const studentId = event.currentTarget.dataset.id;
+    try {
+      await api.call('/api/essay/bind', {
+        batchId: this.data.batchId,
+        essayId: this.data.essayId,
+        studentId: studentId || ''
+      });
+      this.setData({ 'bindSheet.visible': false });
+      api.toast(studentId ? '已绑定' : '已取消绑定', 'success');
+      await this.load();
+    } catch (error) {
+      api.toast(error.message || '绑定失败');
+    }
+  },
 
   /* 改的是名单里的学生档案：名单、成绩表、学生报告跟着一起更新，
      绑定的还是同一个 studentId，其他批次的这篇也同步。 */
