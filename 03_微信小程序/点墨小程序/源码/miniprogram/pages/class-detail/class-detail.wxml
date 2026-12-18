@@ -82,7 +82,7 @@
     </view>
   </block>
 
-  <view wx:if="{{sheet.visible}}" class="sheet-mask" bindtap="closeSheet">
+  <view wx:if="{{sheet.visible}}" class="sheet-mask">
     <view class="sheet" catchtap="stopBubble">
       <view class="sheet-title">{{sheet.mode === 'add' ? '添加学生' : '修改学生信息'}}</view>
       <view class="sheet-body">
@@ -105,7 +105,7 @@
     </view>
   </view>
 
-  <view wx:if="{{paste.visible}}" class="sheet-mask" bindtap="closePaste">
+  <view wx:if="{{paste.visible}}" class="sheet-mask">
     <view class="sheet" catchtap="stopBubble">
       <view class="sheet-title">粘贴名单导入</view>
       <view class="sheet-body">

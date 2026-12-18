@@ -69,6 +69,7 @@ Page({
     tiers: TIERS,
     tierIndex: 1,
     saving: false,
+    dirty: false,
     aiEditing: false,
     imageUrl: '',
     imgReady: false,
@@ -115,6 +116,42 @@ Page({
       essayId: decodeURIComponent(options.essayId || '')
     });
     this.load();
+  },
+
+  onUnload() {
+    // 页面卸载时收掉离开提醒（保存成功已关过一次也一样安全）
+    if (this.unloadAlertOn && typeof wx.disableAlertBeforeUnload === 'function') {
+      this.unloadAlertOn = false;
+      wx.disableAlertBeforeUnload({});
+    }
+  },
+
+  /* 未保存标记：任意表单改动置脏并挂返回拦截；保存成功 / 重新载入清除 */
+  markDirty() {
+    if (this.data.dirty) return;
+    this.setData({ dirty: true });
+    if (!this.unloadAlertOn && typeof wx.enableAlertBeforeUnload === 'function') {
+      this.unloadAlertOn = true;
+      wx.enableAlertBeforeUnload({
+        message: '这篇作文有未保存的修改，离开后修改会丢失。'
+      });
+    }
+  },
+
+  clearDirty() {
+    if (this.data.dirty) this.setData({ dirty: false });
+    if (this.unloadAlertOn && typeof wx.disableAlertBeforeUnload === 'function') {
+      this.unloadAlertOn = false;
+      wx.disableAlertBeforeUnload({});
+    }
+  },
+
+  /* AI 生成完成：轻振动并滚到结果卡片，让老师一眼看到新内容 */
+  nudgeResult(selector) {
+    if (typeof wx.vibrateShort === 'function') {
+      wx.vibrateShort({ type: 'light', fail: () => {} });
+    }
+    wx.pageScrollTo({ selector, duration: 250, fail: () => {} });
   },
 
   async load() {
@@ -228,6 +265,7 @@ Page({
       this.annoSource = essay;
       this.applyAnnotateFromEssay(essay);
       this.ensureAnnoImage(essay);
+      this.clearDirty();
     } catch (error) {
       this.setData({ loading: false, error: error.message || String(error) });
     }
@@ -390,6 +428,7 @@ Page({
   onFieldInput(event) {
     const field = event.currentTarget.dataset.field;
     this.setData({ [`form.${field}`]: event.detail.value });
+    this.markDirty();
   },
 
   // 改任何一项维度分，总分立即按四项合计重算
@@ -402,10 +441,12 @@ Page({
       [`form.${field}`]: value,
       'form.score': sumDimensions(next)
     });
+    this.markDirty();
   },
 
   onTierChange(event) {
     this.setData({ tierIndex: Number(event.detail.value) });
+    this.markDirty();
   },
 
   onTabChange(event) {
@@ -467,6 +508,7 @@ Page({
 
   onEssayInput(event) {
     this.setData({ 'form.transcription': String(event.detail && event.detail.text || '') });
+    this.markDirty();
   },
 
   onPointInput(event) {
@@ -476,6 +518,7 @@ Page({
     this.setData({
       [`form.pointsDetail[${index}].${field}`]: event.detail.value
     });
+    this.markDirty();
   },
 
   onPointToggle(event) {
@@ -485,6 +528,7 @@ Page({
     this.setData({
       [`form.pointsDetail[${index}].covered`]: !point.covered
     }, () => this.updateCoveredCount());
+    this.markDirty();
   },
 
   updateCoveredCount() {
@@ -500,6 +544,7 @@ Page({
     this.setData({
       [`form.errors[${index}].${field}`]: event.detail.value
     });
+    this.markDirty();
   },
 
   /* ---------- 作文图片批注：数据 ---------- */
@@ -815,7 +860,10 @@ Page({
         // 带上编辑中的识别文字：改错没保存时，评语也以修订后的原文为准
         transcription: String(this.data.form.transcription || '').trim()
       }, 'POST', { timeout: 60000 });
-      this.setData({ 'form.comment': body.comment || draft });
+      this.setData({ 'form.comment': body.comment || draft }, () => {
+        this.nudgeResult('#commentCard');
+      });
+      this.markDirty();
       api.toast('评语已生成，可继续修改', 'success');
     } catch (error) {
       api.toast(error.message || 'AI 编辑失败');
@@ -844,7 +892,10 @@ Page({
         modelNotes: res.notes || [],
         modelKeyPhrases: res.keyPhrases || [],
         modelResAt: (body.essay && body.essay.modelEssayRes && body.essay.modelEssayRes.at) || ''
+      }, () => {
+        this.nudgeResult('#modelCard');
       });
+      this.markDirty();
       api.toast('范文已生成，可继续修改后保存', 'success');
     } catch (error) {
       api.toast(error.message || '范文生成失败');
@@ -904,13 +955,17 @@ Page({
         essayId: this.data.essayId,
         review
       });
-      if (body && body.essay) {
-        // 保存复核后纠错清单可能变了，批注过期状态跟着服务端返回更新
-        this.annoSource = body.essay;
-        this.applyAnnotateFromEssay(body.essay);
+      // 不整页重载：局部回填保存后的作文与批注状态，保留滚动位置和表单
+      const savedEssay = body && body.essay;
+      if (savedEssay) {
+        this.annoSource = savedEssay;
+        this.setData({ essay: savedEssay, reviewed: true, result: review });
+        this.applyAnnotateFromEssay(savedEssay);
+      } else {
+        this.setData({ reviewed: true, result: review });
       }
-      api.toast('修改已保存', 'success');
-      await this.load();
+      this.clearDirty();
+      api.toast('修改已保存，成绩表和学生报告已同步', 'success');
     } catch (error) {
       api.toast(error.message || '保存失败');
     } finally {

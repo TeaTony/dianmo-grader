@@ -167,6 +167,10 @@
   font-weight: 700;
 }
 
+.empty-cta {
+  margin-top: 28rpx;
+}
+
 .batch-card {
   margin-top: 20rpx;
 }

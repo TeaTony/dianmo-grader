@@ -162,6 +162,10 @@
       </button>
     </view>
 
+    <view wx:if="{{!essays.length || uploading || starting || gradeState === 'running'}}" class="action-hint">
+      {{gradeState === 'running' ? '本批正在批改，完成前不能重复发起' : (uploading ? '正在上传所选作文，传完再开始批改' : (starting ? '正在启动批改…' : '先上传作文照片，再开始 AI 批改'))}}
+    </view>
+
     <view wx:if="{{stats.hasStats}}" class="card stats-card">
       <view class="row-between">
         <view class="stat-main">
@@ -195,7 +199,7 @@
       <view class="muted small progress-hint">每篇十几秒，逐篇生成适配该生水平的范文。</view>
     </view>
 
-    <view wx:if="{{analysis || stats.hasStats}}" class="card analysis-card">
+    <view wx:if="{{analysis || stats.hasStats}}" class="card analysis-card" id="analysisCard">
       <view class="row-between">
         <view class="section-title">班级共性分析</view>
         <button class="export-link" hover-class="hv-press" loading="{{analysisLoading}}" disabled="{{analysisLoading}}" bindtap="loadAnalysis">
@@ -311,7 +315,8 @@
           </view>
           <view wx:if="{{bindSheet.needConfirm}}" class="id-confirm">
             <button
-              class="export-link"
+              class="btn-primary id-confirm-btn"
+              hover-class="hv-press"
               loading="{{bindSheet.confirming}}"
               disabled="{{bindSheet.confirming}}"
               bindtap="confirmName"

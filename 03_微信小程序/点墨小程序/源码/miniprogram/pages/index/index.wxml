@@ -67,7 +67,8 @@
     <view wx:if="{{!batches.length}}" class="card empty">
       <view class="empty-icon">墨</view>
       <view class="empty-title">还没有批改批次</view>
-      <view class="small">点右上「＋ 新建」，填好题目和要点，上传作文照片就能开批</view>
+      <view class="small">填好题目和要点，上传作文照片就能开批</view>
+      <button class="btn-primary empty-cta" hover-class="hv-press" bindtap="createBatch">＋ 新建第一个批次</button>
     </view>
 
     <view

@@ -287,9 +287,43 @@ Page({
         points: (batch.points || []).length ? batch.points.slice() : ['']
       }
     });
+    this.editOrigin = this.editFingerprint();
+  },
+
+  /* 编辑态脏检查：题目/要求/满分/要点/班级任一变化即认为有未保存修改 */
+  editFingerprint() {
+    const edit = this.data.edit || {};
+    return JSON.stringify({
+      shortTitle: String(edit.shortTitle || '').trim(),
+      title: String(edit.title || '').trim(),
+      classId: String(edit.classId || ''),
+      className: String(edit.className || '').trim(),
+      wordLimit: String(edit.wordLimit || '').trim(),
+      format: String(edit.format || '').trim(),
+      maxScore: String(edit.maxScore || '').trim(),
+      points: (edit.points || []).map((point) => String(point || '').trim())
+    });
   },
 
   cancelEdit() {
+    if (this.data.edit.saving) return;
+    if (this.editOrigin && this.editFingerprint() !== this.editOrigin) {
+      wx.showModal({
+        title: '放弃未保存的修改？',
+        content: '退出编辑后，刚才改的题目、要求或要点不会保存。',
+        confirmText: '放弃',
+        cancelText: '继续编辑',
+        success: (res) => {
+          if (res.confirm) this.discardEdit();
+        }
+      });
+      return;
+    }
+    this.discardEdit();
+  },
+
+  discardEdit() {
+    this.editOrigin = '';
     this.setData({ 'edit.visible': false });
   },
 
@@ -402,6 +436,7 @@ Page({
         || patch.format !== (batch.format || '')
         || maxChanged
         || JSON.stringify(patch.points) !== JSON.stringify(batch.points || []);
+      this.editOrigin = '';
       this.setData({ 'edit.visible': false, 'edit.saving': false });
       this.applyBatch(body.batch);
       api.toast('已保存', 'success');
@@ -798,6 +833,7 @@ Page({
       }
     }
     this.setData({ modelJob: { running: false, done: targets.length, total: targets.length, percent: 100 } });
+    if (!failed && typeof wx.vibrateShort === 'function') wx.vibrateShort({ type: 'light', fail: () => {} });
     api.toast(failed ? `范文生成完成，${targets.length - failed} 篇成功，${failed} 篇失败` : '范文已生成', failed ? '' : 'success');
     await this.load();
   },
@@ -826,7 +862,10 @@ Page({
     this.setData({ analysisLoading: true });
     try {
       const body = await api.call('/api/batch/analysis', { batchId: this.data.id }, 'POST', { timeout: 120000 });
-      this.setData({ analysis: body.analysis || null, 'batch.classAnalysis': body.analysis || null });
+      this.setData({ analysis: body.analysis || null, 'batch.classAnalysis': body.analysis || null }, () => {
+        if (typeof wx.vibrateShort === 'function') wx.vibrateShort({ type: 'light', fail: () => {} });
+        wx.pageScrollTo({ selector: '#analysisCard', duration: 250, fail: () => {} });
+      });
       api.toast('共性分析已生成', 'success');
     } catch (error) {
       api.toast(error.message || '生成失败');

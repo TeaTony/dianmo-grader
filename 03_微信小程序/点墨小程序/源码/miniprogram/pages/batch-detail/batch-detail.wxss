@@ -212,6 +212,14 @@
   font-size: var(--fs-sm);
 }
 
+.action-hint {
+  margin-top: 12rpx;
+  text-align: center;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
 .section-head {
   display: flex;
   align-items: center;
@@ -465,12 +473,18 @@
 }
 
 .id-confirm {
-  margin-top: 14rpx;
+  margin-top: 16rpx;
+}
+
+.id-confirm-btn {
+  width: 100% !important;
+  padding: 18rpx 24rpx;
+  font-size: var(--fs-md);
 }
 
 .id-confirm-hint {
   display: block;
-  margin-top: 8rpx;
+  margin-top: 10rpx;
 }
 
 .id-rescan {

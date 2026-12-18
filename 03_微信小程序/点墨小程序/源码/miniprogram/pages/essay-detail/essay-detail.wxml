@@ -209,7 +209,7 @@
         </view>
       </view>
 
-      <view class="card">
+      <view class="card" id="commentCard">
         <view class="row-between comment-head">
           <view class="section-title">学生评语</view>
           <button class="btn-ai" hover-class="hv-press" loading="{{aiEditing}}" disabled="{{aiEditing}}" bindtap="aiEditComment">
@@ -227,7 +227,7 @@
         <view class="ai-edit-tip">AI 会结合分数、问题、建议和作文原文，把你写的一句话扩写成完整评语。</view>
       </view>
 
-      <view class="card">
+      <view class="card" id="modelCard">
         <view class="row-between comment-head">
           <view class="section-title">适配水平优化范文</view>
           <button class="btn-ai" hover-class="hv-press" loading="{{modelGenerating}}" disabled="{{modelGenerating}}" bindtap="generateModel">
@@ -392,7 +392,7 @@
       <button class="btn-primary save-button" hover-class="hv-press" loading="{{saving}}" disabled="{{saving}}" bindtap="saveReview">
         {{saving ? '正在保存' : '保存全部修改'}}
       </button>
-      <view class="save-hint">保存后，成绩表、学生报告和后续记录都会使用这里的修改。</view>
+      <view class="save-hint">{{dirty ? '有未保存的修改，改完点上面按钮保存' : '保存后，成绩表、学生报告和后续记录都会使用这里的修改。'}}</view>
     </view>
 
     <view

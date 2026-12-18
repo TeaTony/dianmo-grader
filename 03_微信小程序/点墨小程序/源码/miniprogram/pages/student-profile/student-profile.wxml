@@ -85,7 +85,7 @@
     </view>
   </block>
 
-  <view wx:if="{{sheet.visible}}" class="sheet-mask" bindtap="closeSheet">
+  <view wx:if="{{sheet.visible}}" class="sheet-mask">
     <view class="sheet" catchtap="stopBubble">
       <view class="sheet-title">修改学生信息</view>
       <view class="sheet-body">
